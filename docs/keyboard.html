@@ -15,12 +15,10 @@ the PC's QR code, the phone's update note, the release notes and the site's
 home page.
 {%- endcomment -%}
 {%- comment -%}
-Pinned to 1.0.7's own asset while 1.0.8 is built: a latest/download link to a
-versioned name 404s the moment a newer release is Latest. Once 1.0.8 is
-published (the first release with the stable name), this becomes
-releases/latest/download/DeskIT-keyboard.apk and never changes again.
+The stable name every release carries since 1.0.8 (release.yml copies the
+versioned APK to it), as DeskIT-Setup.exe is: it never goes stale.
 {%- endcomment -%}
-{%- assign apk = "https://github.com/DeskIT-app/DeskIT/releases/download/v1.0.7/DeskIT-keyboard-1.0.7.apk" -%}
+{%- assign apk = "https://github.com/DeskIT-app/DeskIT/releases/latest/download/DeskIT-keyboard.apk" -%}
 {%- assign pc = "https://github.com/DeskIT-app/DeskIT/releases/latest/download/DeskIT-Setup.exe" -%}
 <!DOCTYPE html>
 <html lang="he" dir="rtl">
