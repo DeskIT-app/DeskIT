@@ -407,6 +407,17 @@ exactly what classic did.
   Anyone who trusted the old line moved dictation onto the slow path.
 - Ollama at `http://127.0.0.1:11434` — **127.0.0.1, never localhost**
   (localhost resolves ::1 first and costs ~2 s of refused connection).
+- Google sign-in: Supabase's Google provider uses the OAuth client "DeskIT" in Google
+  Cloud project `deskit-509015`. **In production since 2026-11-29**: External, scopes
+  email + profile only, no logo, branding unverified (Google shows the redirect host, not
+  the name). Until that day it was in Testing and only the owner's own address could sign
+  in, so no stranger could. What keeps it open: the support email is the DeskIT Support
+  Google Group (deskit-support@googlegroups.com, never a personal address), and the home,
+  privacy and terms links are the Pages site (`deskit-app.github.io/DeskIT/`, `/privacy`,
+  `/terms`) on the authorised domain `deskit-app.github.io`, which Google accepts. Moving
+  or renaming `docs/privacy.md` or `docs/terms.md` breaks the links Google shows. A logo,
+  more than 10 domains or a sensitive scope would send the app to Google's verification.
+  A console field marked "Invalid domain" can simply be empty: check on Save.
 - Keys: Windows Credential Manager first (`<prefix>/groq`, `<prefix>/gemini`
   — `main.py --set-key groq`, `--keys` lists what is where; the prefix is
   the COPY's own since 2026-10-04: `DeskIT.dev/` in this checkout,
