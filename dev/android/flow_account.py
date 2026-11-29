@@ -679,8 +679,8 @@ def flow_update():
         check("the earlier build's row carries no mark", "same" not in before, str(sorted(before)))
         forget = ("POST", "/rest/v1/rpc/forget_device")
         drive.adb("install", "-r", "-g", _apk(), timeout=300)    # the update: storage kept
-        _ime_on()
         drive.kill()
+        _ime_on()                                # after the kill: Android drops a stopped keyboard
         check("the update keeps the row's id", [r["id"] for r in acct.phones()] == [first["id"]],
               str([r["id"] for r in acct.phones()]))
 
@@ -691,6 +691,8 @@ def flow_update():
         # Only the keyboard, in a field of nobody's: a phone that never opens the app
         drive.shell("settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
         drive.shell("am", "start", "--activity-clear-task", "-n", f"{PKG}/.FieldProbe")
+        check("the keyboard comes up in that field",
+              until(lambda: "pending" in told("--es", "ime", "read"), 15))
         check("the keyboard alone writes the row's mark",
               until(lambda: re.fullmatch(r"[0-9a-f]{32}", marked()) is not None, 40), marked())
         back()
