@@ -693,6 +693,13 @@ def flow_update():
         drive.shell("am", "start", "--activity-clear-task", "-n", f"{PKG}/.FieldProbe")
         check("the keyboard comes up in that field",
               until(lambda: "pending" in told("--es", "ime", "read"), 15))
+
+        def pill_y() -> int:
+            m = re.search(r"pill=(\d+),(\d+)", told("--es", "ime", "where"))
+            return int(m.group(2)) if m else 0
+
+        # A keyboard that is running is not yet a keyboard on the screen (flow_door)
+        check("and comes on screen", until(lambda: pill_y() > 500, 20))
         check("the keyboard alone writes the row's mark",
               until(lambda: re.fullmatch(r"[0-9a-f]{32}", marked()) is not None, 40), marked())
         back()
