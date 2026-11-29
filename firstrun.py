@@ -164,9 +164,17 @@ WORDS = {
     "eyebrow": "DeskIT",
     "step": "Step {n} of {total}",
     "welcome.title": "Welcome to DeskIT",
-    "welcome.lines": ("Your voice stays on this computer.",
-                      "What you said is kept on this PC; a copy in your account is locked.",
-                      "Nothing you say leaves this PC unless you say yes first."),
+    # What leaves, said as the privacy policy's section 2 says it: the
+    # voice only inside a report whose Recording is on, the account's
+    # details at sign-in, the settings by the sync (on by default), and
+    # the learned words, what was said and the cloud keys sealed under
+    # the account lock. Until 2026-11-29 the last line read "Nothing you
+    # say leaves this PC unless you say yes first", which the sync has
+    # not been true to since the account came in.
+    "welcome.lines": ("Your voice stays on this PC, unless you add it to a problem report.",
+                      "Signing in sends your account details; the sync sends your settings.",
+                      "Learned words, what you said and cloud keys sync locked, for your devices only.",
+                      "Anything else of yours leaves only when you turn it on yourself."),
     "welcome.defaults": "The defaults are good. Everything can be changed later in Settings.",
     "welcome.link": "How to check this yourself",
     "welcome.privacy": "Privacy policy",
