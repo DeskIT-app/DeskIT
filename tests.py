@@ -44968,7 +44968,7 @@ def test_the_papers_are_beside_the_code():
         assert must in sec, must
     assert (REPO / "docs" / "privacy.md").exists() and (REPO / "docs" / "terms.md").exists()
     privacy = (REPO / "docs" / "privacy.md").read_text("utf-8")
-    for must in ("policy_version", "Yoav Shimron", "%LOCALAPPDATA%\\DeskIT", "Anthropic PBC",
+    for must in ("policy_version", "The controller is **DeskIT**", "%LOCALAPPDATA%\\DeskIT", "Anthropic PBC",
                  "Frankfurt", "NETWORK.md", "18 or over", "Credential Manager"):
         assert must in privacy, must
     terms = (REPO / "docs" / "terms.md").read_text("utf-8")
