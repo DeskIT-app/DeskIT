@@ -19,7 +19,7 @@ and ask again when the section they quote changes.
 
 ## 1. Who
 
-The controller is **DeskIT**, an independent developer in Israel.
+The controller is **Yoav Shimron**, a private individual in Israel.
 There is no company and no data protection officer (chapter 13.8:
 none is required at this scale). Contact: **deskit-support@googlegroups.com**.
 

@@ -1288,7 +1288,7 @@ class Place:
         import version
         return {"kind": "about",
                 "line": (f"DeskIT {version.VERSION} · Apache License 2.0 · "
-                         "Copyright 2026 Yoav Shimron"),
+                         "© 2026 DeskIT"),
                 "model": ("Transcribes Hebrew with ivrit.ai's whisper-large-v3-turbo "
                           "(Apache-2.0)" + (" · Built with Llama" if self.built_with_llama() else "")),
                 "papers": list(PAPERS)}

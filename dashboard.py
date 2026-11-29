@@ -7238,7 +7238,7 @@ class Dashboard:
         tk.Label(body, text="A B O U T", bg=ui.CARD, fg=ui.FAINT,
                  font=(ui.MEDIUM, 8)).place(x=0, y=0)
         tk.Label(body, text=f"DeskIT {version.VERSION} · Apache License 2.0 · "
-                            "Copyright 2026 Yoav Shimron",
+                            "© 2026 DeskIT",
                  bg=ui.CARD, fg=ui.FG, font=(ui.UI, 10)).place(x=0, y=22)
         # The licence line carries the version as well: this card can be
         # read on its own in a photograph of a report.

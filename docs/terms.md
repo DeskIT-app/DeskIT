@@ -15,7 +15,7 @@ checkbox. Never shown to a user who stays local.
 
 ## What the service is
 
-Problem reports and, later, settings sync, run by DeskIT on
+Problem reports and, later, settings sync, run by Yoav Shimron on
 Supabase. It is free. It may be paused or ended with notice in the
 release notes; the app keeps working locally either way.
 

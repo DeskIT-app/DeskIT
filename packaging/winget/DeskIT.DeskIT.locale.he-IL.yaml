@@ -1,8 +1,8 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.locale.1.6.0.schema.json
-PackageIdentifier: YoavShimron.DeskIT
+PackageIdentifier: DeskIT.DeskIT
 PackageVersion: x.y.z
 PackageLocale: he-IL
-Publisher: Yoav Shimron
+Publisher: DeskIT
 PackageName: DeskIT
 ShortDescription: הכתבה בעברית בלחיצה על מקש, ישר לסמן, על המחשב שלך.
 Description: |-
