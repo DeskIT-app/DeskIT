@@ -241,6 +241,7 @@ class DictationIme : InputMethodService() {
 
     private var backendName = ""
     private var lastHealth = 0L
+    private var lastBehind = 0L
 
     /** Every repeating key's Runnable, so nothing is left ticking. */
     private val repeats = ArrayList<Runnable>()
@@ -958,6 +959,22 @@ class DictationIme : InputMethodService() {
     }
 
     /**
+     * A row an older build wrote is behind until a look rewrites it (Lock.rowBehind:
+     * 1.0.8's "same" mark, which lets a later reinstall of this phone be one row). A
+     * phone used only through this keyboard opens no screen that would look, and it
+     * may know no PC to ask yet, so this does not wait for one: the first field after
+     * an update looks, and while that does not take, at most once a minute.
+     */
+    private fun lookIfBehind() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastBehind < HEALTH_TTL_MS) return
+        lastBehind = now
+        val app = applicationContext
+        if (!Lock.rowBehind(app)) return
+        thread { Lock.look(app) }
+    }
+
+    /**
      * Ask the PC whether it is awake, at most once a minute.
      *
      * onStartInputView fires on every field focus, so an unthrottled check
@@ -967,6 +984,7 @@ class DictationIme : InputMethodService() {
      * the retry below is what gets it there.
      */
     private fun checkHealth() {
+        lookIfBehind()
         if (!Link.ready(this)) {
             // Nothing to ask yet: the lamp is grey until there is a PC to ask.
             reachable = false
@@ -997,9 +1015,8 @@ class DictationIme : InputMethodService() {
             // Nobody answered and the phone is on no Wi-Fi: that is the line's words.
             if (unheardNow && off) word = getString(R.string.why_no_wifi)
             // Nothing is sent from here, a PC or no PC: what waits is the person's to send.
-            // A phone used only through this keyboard opens no screen that would look,
-            // and a row an older build wrote is behind until a look rewrites it.
-            if (Sealed.weak(app) || Lock.rowBehind(app)) Lock.look(app)
+            // A phone used only through this keyboard opens no screen that would look.
+            if (Sealed.weak(app)) Lock.look(app)
             // The keys the backup would use, read when due, and a text row of the cloud's
             // that had no answer the first time: the one thing that goes unpressed.
             CloudKeys.refreshIfStale(app)

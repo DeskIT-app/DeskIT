@@ -651,11 +651,13 @@ def _apk() -> Path:
 
 def _ime_on() -> None:
     ime = f"{PKG}/.DictationIme"
+    # drive.adb answers the output: "Input method … enabled" (or "already enabled")
+    # once Android has read the fresh package's input methods, an error before that
     for _ in range(30):
-        if drive.adb("shell", "ime", "enable", ime, check=False).returncode == 0:
+        if "enabled" in drive.shell("ime", "enable", ime, check=False).lower():
             break
         time.sleep(0.5)
-    drive.adb("shell", "ime", "set", ime)
+    drive.shell("ime", "set", ime, check=False)
 
 
 def flow_update():
@@ -732,7 +734,8 @@ def flow_rejoined_same_session():
               acct.row_of(row["id"]) is not None and row["session_id"] in set(acct.sessions))
         same_code()
         acct.approve(req["id"])
-        drive.wait("This phone is ready", 20)
+        # joined from Home, where the code was: Home, not the account screen's "ready"
+        check("the new row lands", until(lambda: acct.row_of(req["device_id"]) is not None, 30))
         check("the earlier row goes", until(lambda: acct.row_of(row["id"]) is None, 20))
         forget = ("POST", "/rest/v1/rpc/forget_device")
         check("by a delete, not forget_device", acct.calls.count(forget) == 0,
@@ -742,7 +745,6 @@ def flow_rejoined_same_session():
         check("and the session this phone is signed in with stands", row["session_id"] in alive)
         check("one phone on the account", [r["id"] for r in acct.phones()] == [req["device_id"]],
               str([r["id"] for r in acct.phones()]))
-        drive.tap("^Done$")
         drive.kill()
         drive.home()
         time.sleep(4)
