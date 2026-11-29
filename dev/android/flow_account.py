@@ -558,8 +558,9 @@ def flow_forget():
 def flow_reinstall():
     """The app removed and installed again with no Sign out (2026-11-28): the earlier
     install's row stayed beside the new one, and every PC listed the phone twice.
-    `pm clear` is that as far as the app can tell: its storage and its Keystore keys
-    go, and the id Android gives it on this phone stays. The new install joins under
+    A real uninstall and install: its storage and its Keystore keys go, and the id
+    Android gives it on this phone stays (same package, same signing key). The new
+    install joins under
     a new id and a new certificate, and takes the earlier one's row away itself, the
     ordinary way: the list, the row, the session."""
     acct = fresh()
@@ -576,7 +577,12 @@ def flow_reinstall():
             return sum("devices" in (e.get("stores") or []) for e in acct.events("changed"))
 
         before = told_of_devices()
-        drive.clear_app()                        # removed and installed again
+        # removed and installed again, for real: the mark rests on Android giving the
+        # same ANDROID_ID back to a package signed with the same key, which `pm clear`
+        # would never put to the test
+        drive.adb("uninstall", PKG, check=False)
+        drive.adb("install", "-g", _apk(), timeout=300)
+        _ime_on()
         told("--es", "backup", "off")
         sign_in(acct)
         drive.wait(CODE, 30)
@@ -609,18 +615,140 @@ def flow_reinstall():
         check("the others are told", until(lambda: told_of_devices() > before + 1, 10))
         drive.tap("^Done$")
 
-        # once: a later look asks no more of it, and the phone stays in
+        # once: a later look asks no more of it, and the phone stays in. A row with
+        # the same mark that turns up after the clean-up is not this install's to
+        # take: without the once-per-install guard the next look would forget it.
         forget = ("POST", "/rest/v1/rpc/forget_device")
         check("it forgot exactly one device", acct.calls.count(forget) == 1,
               str(acct.calls.count(forget)))
+        twin = "55555555-5555-4555-8555-555555555555"
+        with acct.mutex:
+            acct.tables["devices"].append({
+                "id": twin, "user_id": acct.uid, "name": "TWIN", "platform": "android-34",
+                "app_version": "1.0.7", "tier": "", "created_at": fake_pc.now_iso(),
+                "last_seen": fake_pc.now_iso(), "session_id": None,
+                "link": vault.seal_json(acct.key, dict(link, same=mark),
+                                        fake_pc.AAD_DEVICE.format(uid=acct.uid, device_id=twin))})
         drive.kill()
         drive.home()
         time.sleep(4)
-        check("a later look forgets nobody", acct.calls.count(forget) == 1)
+        check("a later look forgets nobody, a row with its mark included",
+              acct.calls.count(forget) == 1 and acct.row_of(twin) is not None,
+              str(acct.calls.count(forget)))
         check("and takes nothing more away",
-              [r["id"] for r in acct.phones()] == [req["device_id"]]
+              sorted(r["id"] for r in acct.phones()) == sorted([req["device_id"], twin])
               and acct.row_of(acct.pc_id) is not None)
         check("and the phone still holds the key", "account_key.bin" in sealed_files())
+    finally:
+        acct.stop()
+
+
+def _apk() -> Path:
+    return Path(os.environ.get("DESKIT_APK")
+                or Path(__file__).resolve().parents[2] / "android" / "app" / "build" / "outputs"
+                / "apk" / "debug" / "app-debug.apk")
+
+
+def _ime_on() -> None:
+    ime = f"{PKG}/.DictationIme"
+    for _ in range(30):
+        if drive.adb("shell", "ime", "enable", ime, check=False).returncode == 0:
+            break
+        time.sleep(0.5)
+    drive.adb("shell", "ime", "set", ime)
+
+
+def flow_update():
+    """An update over a paired keyboard of the build before (1.0.8 over 1.0.7,
+    2026-11-29): the app's storage stays, so does its id, its key and its pairing,
+    and its row, written before rows carried a mark, gets one at the next look and
+    forgets nobody. DESKIT_OLD_APK is that earlier build, made for the fake too."""
+    old = Path(os.environ.get("DESKIT_OLD_APK", ""))
+    if not old.is_file() or not built_for_the_fake(old):
+        check("DESKIT_OLD_APK names an earlier build for the fake", False, str(old))
+        return
+    drive.adb("uninstall", PKG, check=False)
+    drive.adb("install", "-g", old, timeout=300)
+    _ime_on()
+    acct = fresh()
+    try:
+        first = join(acct)
+        before = acct.open_link(first)
+        check("the earlier build's row carries no mark", "same" not in before, str(sorted(before)))
+        forget = ("POST", "/rest/v1/rpc/forget_device")
+        drive.adb("install", "-r", "-g", _apk(), timeout=300)    # the update: storage kept
+        _ime_on()
+        drive.kill()
+        check("the update keeps the row's id", [r["id"] for r in acct.phones()] == [first["id"]],
+              str([r["id"] for r in acct.phones()]))
+
+        def marked() -> str:
+            rows = acct.phones()
+            return str(acct.open_link(rows[0]).get("same") or "") if rows else ""
+
+        # Only the keyboard, in a field of nobody's: a phone that never opens the app
+        drive.shell("settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
+        drive.shell("am", "start", "--activity-clear-task", "-n", f"{PKG}/.FieldProbe")
+        check("the keyboard alone writes the row's mark",
+              until(lambda: re.fullmatch(r"[0-9a-f]{32}", marked()) is not None, 40), marked())
+        back()
+        drive.home()
+        now = acct.open_link(acct.phones()[0])
+        check("under the same certificate", now["cert"] == before["cert"])
+        with acct.mutex:
+            alive = set(acct.sessions)
+        check("its session is the one it had", acct.phones()[0]["session_id"] == first["session_id"]
+              and first["session_id"] in alive)
+        check("nobody is forgotten", acct.calls.count(forget) == 0, str(acct.calls.count(forget)))
+        check("the PC's own row is where it was", acct.row_of(acct.pc_id) is not None)
+        check("the phone still holds the key", "account_key.bin" in sealed_files())
+        drive.kill()
+        drive.home()
+        check("nothing asks to sign in or join again",
+              drive.find(STEP_SIGN_IN) is None and drive.find(CODE) is None, drive.screen()[:300])
+    finally:
+        acct.stop()
+        drive.adb("install", "-r", "-g", _apk(), timeout=300)    # the build the run is for
+
+
+def flow_rejoined_same_session():
+    """A PC's Forget whose list landed and whose forget_device did not (sb.forget_device
+    writes the list first): the row stays, holding this phone's live session. The
+    phone finds itself on the list, wipes, keeps the session and joins again under a
+    new id. Its earlier row carries its mark and its session, so it goes by a plain
+    delete: forget_device would end the session the phone is signed in with."""
+    acct = fresh()
+    try:
+        row = join(acct)
+        link = acct.open_link(row)
+        fp = hashlib.sha256(base64.b64decode(link["cert"])).hexdigest()
+        drive.die()
+        acct.write_forgotten([{"device": row["id"], "cert": fp, "at": fake_pc.now_iso()}])
+        drive.home()
+        drive.wait(CODE, 25)
+        req = acct.requests()[-1]
+        check("it asks again as a new device", req["device_id"] != row["id"])
+        check("the earlier row still holds the session it is asking under",
+              acct.row_of(row["id"]) is not None and row["session_id"] in set(acct.sessions))
+        same_code()
+        acct.approve(req["id"])
+        drive.wait("This phone is ready", 20)
+        check("the earlier row goes", until(lambda: acct.row_of(row["id"]) is None, 20))
+        forget = ("POST", "/rest/v1/rpc/forget_device")
+        check("by a delete, not forget_device", acct.calls.count(forget) == 0,
+              str(acct.calls.count(forget)))
+        with acct.mutex:
+            alive = set(acct.sessions)
+        check("and the session this phone is signed in with stands", row["session_id"] in alive)
+        check("one phone on the account", [r["id"] for r in acct.phones()] == [req["device_id"]],
+              str([r["id"] for r in acct.phones()]))
+        drive.tap("^Done$")
+        drive.kill()
+        drive.home()
+        time.sleep(4)
+        check("a later look does not sign it out", drive.find(STEP_SIGN_IN) is None,
+              drive.screen()[:300])
+        check("and it still holds the key", "account_key.bin" in sealed_files())
     finally:
         acct.stop()
 
@@ -2220,9 +2348,7 @@ def built_for_the_fake(apk: Path) -> bool:
 
 
 def main() -> None:
-    apk = Path(os.environ.get("DESKIT_APK")
-               or Path(__file__).resolve().parents[2] / "android" / "app" / "build" / "outputs"
-               / "apk" / "debug" / "app-debug.apk")
+    apk = _apk()
     if not built_for_the_fake(apk):
         sys.exit("this APK speaks to the real project, and no flow may: "
                  "gradle assembleDebug -PdeskitAccount=http://10.0.2.2:18791")

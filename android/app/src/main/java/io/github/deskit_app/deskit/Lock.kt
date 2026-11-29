@@ -78,6 +78,8 @@ object Lock {
 
     private const val PREF_ROW_SIG = "row_sig"
     private const val PREF_ROW_AT = "row_at"
+    /** The build that last wrote this phone's row: [rowBehind]. */
+    private const val PREF_ROW_VERSION = "row_version"
     private const val PREF_STATE = "state"
     private const val PREF_SERVER = "changed_server"
     private const val PREF_MINE = "changed_mine"
@@ -673,6 +675,15 @@ object Lock {
         return p.getString(PREF_STATE, "") == HAVE && !p.getBoolean(PREF_LEAVING, false)
     }
 
+    /**
+     * This phone holds the key and its row was last written by another build (an
+     * update over it, 1.0.8 over 1.0.7 the first time). The keyboard looks once
+     * then, so a phone used only through the keyboard still writes what a newer
+     * row carries, the "same" mark among it, and a later reinstall of it is one row.
+     */
+    fun rowBehind(c: Context): Boolean =
+        holdsKey(c) && sp(c).getString(PREF_ROW_VERSION, "") != appVersion(c)
+
     /** Is this phone stopped on the lock's question? Nothing it holds is used meanwhile. */
     fun lockChanged(c: Context): Boolean = sp(c).getString(PREF_STATE, "") == CHANGED
 
@@ -768,6 +779,9 @@ object Lock {
         val p = sp(c)
         if (p.getString(PREF_ROW_SIG, "") == sig && nowS() - p.getLong(PREF_ROW_AT, 0) < ROW_EVERY_S) {
             ClientKey.published(c, device, der)     // a kill between the row and the word of it
+            if (p.getString(PREF_ROW_VERSION, "") != version) {
+                p.edit().putString(PREF_ROW_VERSION, version).commit()
+            }
             return
         }
         val link = JSONObject().put("v", 1).put("kind", "phone").put("cert", Crypt.b64(der))
@@ -784,7 +798,8 @@ object Lock {
             r = Account.rest(c, "POST", "devices?on_conflict=id", row.put("name", GENERIC_NAME), prefer)
         }
         if (!r.ok) throw Account.Failed(r.said())
-        p.edit().putString(PREF_ROW_SIG, sig).putLong(PREF_ROW_AT, nowS()).commit()
+        p.edit().putString(PREF_ROW_SIG, sig).putLong(PREF_ROW_AT, nowS())
+            .putString(PREF_ROW_VERSION, version).commit()
         ClientKey.published(c, device, der)
         changedDevices(c, device)
     }
@@ -824,16 +839,18 @@ object Lock {
             val mine = sameMark(c, s.uid)
             if (mine.isNotEmpty()) {
                 p.edit().putLong(PREF_RETIRE_TRIED, nowS()).commit()
-                val r = Account.rest(c, "GET", "devices?select=id,link")
+                val r = Account.rest(c, "GET", "devices?select=id,link,session_id")
                 if (!r.ok) refused(r)
                 val rows = r.rows()
                 val seen = ArrayList<SamePhone.Row>()
                 val certs = HashMap<String, String>()
+                val sessions = HashMap<String, String>()
                 for (i in 0 until rows.length()) {
                     val o = rows.optJSONObject(i) ?: continue
                     val id = o.text("id")
                     val sealed = o.text("link")
                     if (id.isEmpty() || sealed.isEmpty()) continue
+                    sessions[id] = o.text("session_id")
                     val link = try {
                         JSONObject(Crypt.openText(key, sealed, Crypt.aadDevice(s.uid, id)))
                     } catch (e: Crypt.Refused) {
@@ -851,9 +868,19 @@ object Lock {
                     }
                 }
                 val own = ownCert(c, s.uid)
+                val session = Account.sessionId(s)
                 val gone = SamePhone.earlier(device, mine, seen)
                 for (id in gone) {
-                    forgetWith(c, s.uid, key, id, certs[id].orEmpty().takeIf { it != own }.orEmpty())
+                    val cert = certs[id].orEmpty().takeIf { it != own }.orEmpty()
+                    if (session.isNotEmpty() && sessions[id] == session) {
+                        // This install itself under an id it left behind (a Forget
+                        // whose list landed and whose RPC did not, then a wipe that
+                        // kept the session): the RPC would end the session this
+                        // phone is signed in with, so the row goes on its own.
+                        dropEarlierRow(c, s.uid, key, id, cert)
+                    } else {
+                        forgetWith(c, s.uid, key, id, cert)
+                    }
                     Log.i("DeskIT", "lock: an earlier install of this phone left the account")
                 }
                 if (gone.isNotEmpty()) changedDevices(c, device)
@@ -1185,6 +1212,18 @@ object Lock {
         if (!r.ok) refused(r)
         sp(c).edit().putStringSet(PREF_FORGOTTEN, forgotten(c) + setOf(id, cert) - "").commit()
         return r.body.trim() == "true"
+    }
+
+    /**
+     * [forgetWith] for an earlier row that still names this phone's own session:
+     * the list and the row (devices_delete allows an account its own rows), never
+     * forget_device, which ends the row's session and so would sign this phone out.
+     */
+    private fun dropEarlierRow(c: Context, uid: String, key: ByteArray, id: String, cert: String) {
+        addForgotten(c, uid, key, id, cert)
+        val r = Account.rest(c, "DELETE", "devices?id=eq.${enc(id)}")
+        if (!r.ok) refused(r)
+        sp(c).edit().putStringSet(PREF_FORGOTTEN, forgotten(c) + setOf(id, cert) - "").commit()
     }
 
     /** The cached rows go: they name the PCs' addresses. A wipe's, and [Traces] calls it. */

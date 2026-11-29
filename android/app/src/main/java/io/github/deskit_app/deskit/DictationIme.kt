@@ -997,8 +997,9 @@ class DictationIme : InputMethodService() {
             // Nobody answered and the phone is on no Wi-Fi: that is the line's words.
             if (unheardNow && off) word = getString(R.string.why_no_wifi)
             // Nothing is sent from here, a PC or no PC: what waits is the person's to send.
-            // A phone used only through this keyboard opens no screen that would look.
-            if (Sealed.weak(app)) Lock.look(app)
+            // A phone used only through this keyboard opens no screen that would look,
+            // and a row an older build wrote is behind until a look rewrites it.
+            if (Sealed.weak(app) || Lock.rowBehind(app)) Lock.look(app)
             // The keys the backup would use, read when due, and a text row of the cloud's
             // that had no answer the first time: the one thing that goes unpressed.
             CloudKeys.refreshIfStale(app)
