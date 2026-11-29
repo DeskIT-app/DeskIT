@@ -12,6 +12,14 @@ owner speaking ("on my first update", "I asked"), never "the owner" or
 "his" (his word, 2026-09-21, on reading 1.0.2's notes on GitHub).
 `test_the_release_notes_are_english_only` holds both rules.
 
+## 1.0.8
+
+Getting the keyboard onto my phone is one page now. The QR code in Settings > Phone, the update note in the phone keyboard and the top of these notes open the keyboard's own page, with one Download button, instead of a release page where the file sat under thousands of words. The site's home page has a button for it too.
+
+Forget works right after DeskIT starts. In Settings > Phone, pressing Forget in the first half-minute after starting DeskIT used to fail with "that did not go through (AccountError)". It now checks the account itself first and goes through. If it ever fails, the line under the button and the log say why.
+
+A phone that gets the keyboard installed again is one phone, not two. When I removed the keyboard from my phone and installed it again, my PC listed the phone twice: the old install and the new one. Now the new install recognizes its own earlier place in my account and removes it by itself once it is paired. Installing this keyboard over the one I have keeps it paired, and from its first use it knows which phone it is on. A row left by a keyboard older than this one still needs one press of Forget.
+
 ## 1.0.7
 
 The keys no longer wait for the speech model. A screenshot, Screens off and every other key that needs no model now work within two seconds of starting DeskIT, while the model loads behind them for about 25 seconds. They work the same with the model on, loading or off.

@@ -11,9 +11,16 @@ The tokens are web/src/bplus.css's:
 - iris for the one primary action;
 - ink in three voices.
 Opened from a QR on a phone, so it is laid out for a phone first. Linked from
-nowhere until he has judged it on his own phone.
+the PC's QR code, the phone's update note, the release notes and the site's
+home page.
 {%- endcomment -%}
-{%- assign apk = "https://github.com/DeskIT-app/DeskIT/releases/latest/download/DeskIT-keyboard-1.0.7.apk" -%}
+{%- comment -%}
+Pinned to 1.0.7's own asset while 1.0.8 is built: a latest/download link to a
+versioned name 404s the moment a newer release is Latest. Once 1.0.8 is
+published (the first release with the stable name), this becomes
+releases/latest/download/DeskIT-keyboard.apk and never changes again.
+{%- endcomment -%}
+{%- assign apk = "https://github.com/DeskIT-app/DeskIT/releases/download/v1.0.7/DeskIT-keyboard-1.0.7.apk" -%}
 {%- assign pc = "https://github.com/DeskIT-app/DeskIT/releases/latest/download/DeskIT-Setup.exe" -%}
 <!DOCTYPE html>
 <html lang="he" dir="rtl">
