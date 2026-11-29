@@ -3582,6 +3582,159 @@ def test_an_empty_last_pass_ends_the_decode_instead_of_crawling():
         assert built and built == src.count("configure(LocalWhisperTranscriber("), name
 
 
+def _ending_clip(speech_s: float, quiet_s: float, level: float = 0.05):
+    """A synthetic dictation: `speech_s` of noise at `level` (where speech
+    would be), then `quiet_s` of the near-digital silence the 2026-11-29
+    recording ended in (peaks of 0.0001). -> (wav bytes, chunk peaks)."""
+    from transcribers import local_whisper as lw
+    rng = np.random.default_rng(7)
+    loud = (rng.uniform(-level, level, int(speech_s * 16000)) * 32767)
+    hush = (rng.uniform(-0.0001, 0.0001, int(quiet_s * 16000)) * 32767)
+    pcm = np.concatenate([loud, hush]).astype(np.int16)
+    return (frames_to_wav([pcm], 16000),
+            lw.chunk_peaks(pcm.astype(np.float32) / 32768.0))
+
+
+def test_an_invented_ending_on_the_quiet_is_dropped_and_a_said_one_stays():
+    """2026-11-29 21:13, a fresh 1.0.8 install, the public model, no learned
+    words: a latched dictation of 3.6 s of speech and 3.9 s of near-digital
+    silence came out with "תודה רבה." at the end, never said. The sidecar's
+    words: the two stamped 3.82-3.86 s at p 0.35 and 3.86-3.88 s at p 0.90,
+    over the silence. faster-whisper's own guard needs silence BEFORE such
+    words too, and they were glued 0.22 s after the last real one.
+    invented_ending holds the end of a recording to the rest of the
+    evidence, all at once — squeezed by the aligner, anomalous by
+    faster-whisper's own score, over quiet audio, real words before it —
+    and never to the words: said aloud, the same "תודה רבה" stays."""
+    from transcribers import local_whisper as lw
+
+    said = [("שלח", 0.18, 0.74, 0.82), ("לי", 0.74, 0.84, 1.0),
+            ("קישור", 0.84, 1.26, 0.986), ("אני", 1.26, 1.5, 0.639),
+            ("אשחק", 1.5, 2.14, 0.995), ("לעוד", 3.06, 3.24, 0.989),
+            ("מישהו", 3.24, 3.6, 0.998)]
+    invented = [("‫תודה", 3.82, 3.86, 0.346), ("רבה.", 3.86, 3.88, 0.895)]
+    _wav, peaks = _ending_clip(3.62, 3.93)
+    assert len(peaks) == 755, len(peaks)
+    # the recording's own numbers: dropped, both words, nothing else
+    assert lw.invented_ending(said + invented, peaks) == 2
+    # the same ending stamped flush on the last word (the CPU's float32
+    # decode of the same recording put it at 3.60-3.68 s): still on quiet
+    # by the median, still dropped
+    flush = [("תודה", 3.6, 3.6, 0.462), ("רבה.", 3.6, 3.68, 0.881)]
+    assert lw.invented_ending(said + flush, peaks) == 2
+    # SAID: the same words, long and confident, over sound — kept
+    _wav, longer = _ending_clip(4.5, 3.0)
+    spoken = [("תודה", 3.7, 4.05, 0.97), ("רבה.", 4.05, 4.4, 0.95)]
+    assert lw.invented_ending(said + spoken, longer) == 0
+    # squeezed by the aligner but over SOUND: a real word, kept
+    assert lw.invented_ending(said + invented, longer) == 0
+    # one squeezed word that faster-whisper itself would not call
+    # anomalous (80 ms, sure of it: the shortest real last word in 65 of
+    # his dictations), kept
+    assert lw.invented_ending(said + [("זה.", 3.62, 3.70, 1.0)], peaks) == 0
+    # a long last word ends the run before it starts
+    assert lw.invented_ending(said + invented + [("עכשיו", 3.9, 4.3, 0.99)],
+                              peaks) == 0
+    # nothing real before it: a dictation is never emptied by this
+    assert lw.invented_ending(invented, peaks) == 0
+    assert lw.invented_ending([("-", 3.0, 3.1, 0.5)] + invented, peaks) == 0
+    # a lone mark after the ending goes with it
+    assert lw.invented_ending(said + invented + [(".", 3.88, 3.88, 0.4)],
+                              peaks) == 3
+    # the long segment faster-whisper's OWN test calls anomalous (its
+    # first eight scores add up past 3), which was all real speech in one
+    # of his dictations: the last word is long, so nothing is touched
+    mixed = [("הנה", 7.64, 8.02, 0.996), ("היא", 8.02, 8.04, 0.996),
+             ("מכובדת", 8.04, 8.38, 0.995), ("עכשיו", 8.38, 8.54, 0.999),
+             ("ל", 8.54, 8.64, 0.953), ("-", 8.64, 8.82, 0.352),
+             ("last", 8.82, 8.86, 0.155), ("shift", 8.86, 9.06, 0.78),
+             ("studio.", 9.06, 9.3, 0.982)]
+    assert lw.invented_ending(mixed, [0.0] * 1000) == 0
+    # the audio is asked for only once the words already look invented
+    asked = []
+    assert lw.invented_ending(said, lambda: asked.append(1) or peaks) == 0
+    assert asked == [], "a dictation that ends in speech reads no audio"
+    assert lw.invented_ending(said + invented,
+                              lambda: asked.append(1) or peaks) == 2
+    assert asked == [1]
+    # nothing to go by: nothing dropped
+    assert lw.invented_ending([], peaks) == 0
+    assert lw.invented_ending(said + invented, []) == 0
+
+
+def test_the_invented_ending_leaves_the_text_and_never_the_words():
+    """Where invented_ending is asked, and what it changes: the TEXT of a
+    decode that reaches the end of its recording — a whole one, the
+    rolling tail, the second reading's decodes — and never the words the
+    sidecar keeps (the decoder's own output is never filtered), never a
+    window in the middle of a recording, never with [local]
+    drop_invented_ending off. One segment or two, the words that are left
+    keep the decoder's own text."""
+    from transcribers import local_whisper as lw
+    import transcribers
+
+    class Word:
+        def __init__(self, word, start, end, p):
+            self.word, self.start, self.end, self.probability = (
+                word, start, end, p)
+
+    class Seg:
+        def __init__(self, text, words):
+            self.text, self.words = text, words
+
+    real = [Word(" שלח", 0.18, 0.74, 0.82), Word(" לי", 0.74, 0.84, 1.0),
+            Word(" קישור,", 0.84, 1.26, 0.986)]
+    tail = [Word(" ‫תודה", 1.4, 1.44, 0.346), Word(" רבה.", 1.44, 1.46, 0.895)]
+    apart = [Seg(" שלח לי קישור,", real), Seg(" ‫תודה רבה.", tail)]
+    glued = [Seg(" שלח לי קישור, ‫תודה רבה.", real + tail)]
+    wav, _peaks = _ending_clip(1.3, 2.5)
+
+    class FakeModel:
+        segs: list = []
+
+        def transcribe(self, audio, **kw):
+            return list(self.segs), None
+
+    t = lw.LocalWhisperTranscriber.__new__(lw.LocalWhisperTranscriber)
+    t._model, t._english = FakeModel(), None
+    t._language, t._english_threshold = "he", 0.8
+    t._cleanup, t._fillers = False, ()
+    t._initial_prompt = None
+    t._guards, t._boilerplate = {}, ()
+    t._hotwords = None
+    assert lw.LocalWhisperTranscriber.drop_invented_ending is True
+    for segs in (apart, glued):
+        t._model.segs = segs
+        assert t.transcribe(wav, language="he") == "שלח לי קישור,"
+        assert [w[0] for w in t.last_words][-2:] == ["‫תודה", "רבה."], \
+            "the sidecar's words are the decoder's own, the ending included"
+        # the rolling tail (keep_s None) is the end of the recording...
+        assert t.decode_window(wav, 0.5, None).text == "לי קישור,"
+        assert t.decode_window(wav, 0.0, None).text == "שלח לי קישור,"
+        # ...a window in the middle of one is not
+        assert "רבה" in t.decode_window(wav, 0.5, 2.0).text
+        # the second reading's decodes get the live path's check
+        assert t.study_decode(wav) == "שלח לי קישור,"
+    # said over sound, the same words stay
+    loud, _ = _ending_clip(3.0, 1.0)
+    t._model.segs = apart
+    assert t.transcribe(loud, language="he").endswith("תודה רבה."), \
+        "squeezed words over speech are words"
+    # the switch: on in defaults.toml, handed over by configure, and off
+    # means the text exactly as the decoder wrote it
+    assert config_mod.LocalConfig().drop_invented_ending is True
+    assert config_mod.defaults_flat()["local.drop_invented_ending"] is True
+    for value in (False, True):
+        parsed = config_mod.build({"local": {"drop_invented_ending": value}})
+        assert parsed.local.drop_invented_ending is value, value
+        cfg = dataclasses.replace(config_mod.Config(), backend="local",
+                                  local=parsed.local)
+        assert transcribers.configure(t, cfg).drop_invented_ending is value
+    t.drop_invented_ending = False
+    assert t.transcribe(wav, language="he") == "שלח לי קישור, תודה רבה."
+    assert "רבה" in t.decode_window(wav, 0.0, None).text
+
+
 def test_www_survives_what_a_decoder_loop_does_not() -> None:
     """The reason Latin was excluded from the run collapser in the first
     place. Six is the threshold that keeps a dictated URL and drops a

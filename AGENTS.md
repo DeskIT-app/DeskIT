@@ -944,6 +944,15 @@ exactly what classic did.
   for this reason and should stay refusing them. Any fix has to gate on
   evidence the decoder already produces (`word_timestamps` is on: a silence
   gap before the token, or an outlying `avg_logprob`), not on the word.
+  **The one that gates on evidence exists since 2026-11-29:**
+  `local_whisper.invented_ending` (`[local] drop_invented_ending`) leaves
+  out of the TEXT a trailing run the aligner squeezed under 0.1 s a word,
+  anomalous by faster-whisper's own score, over audio under rolling.py's
+  quiet bar, with real words before it — the "תודה רבה." a fresh install
+  pasted after a latched dictation (40 and 20 ms over digital silence).
+  The sidecar's `words` keep it. Real last words are not squeezed (the
+  shortest of 64 dictations' was 80 ms) but ARE often stamped over quiet
+  (11% of all words by the median), so never drop on quiet alone.
 - **A human correction went into the decoder prompt with no family
   gate, and the prompt is where the decoder gets its ideas.** The study
   pass always kept pure-Hebrew machine pairs out of the hotword list
