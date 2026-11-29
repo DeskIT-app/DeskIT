@@ -19,10 +19,9 @@ and ask again when the section they quote changes.
 
 ## 1. Who
 
-The controller is **Yoav Shimron**, a private individual in Israel.
+The controller is **DeskIT**, an independent developer in Israel.
 There is no company and no data protection officer (chapter 13.8:
-none is required at this scale). Contact: **shimronyoav@gmail.com** — the
-same address as in `TRADEMARK.md` and `SECURITY.md`.
+none is required at this scale). Contact: **deskit-support@googlegroups.com**.
 
 ## 2. Local by default
 
@@ -247,4 +246,4 @@ dictation has no age gate.
 
 This page carries a version and a date. Changes are announced in the
 release notes; a consent card asks again when the section it quotes
-changes. Contact: **shimronyoav@gmail.com**.
+changes. Contact: **deskit-support@googlegroups.com**.
