@@ -56,4 +56,4 @@ itself keeps running.
 
 ## Contact
 
-**shimronyoav@gmail.com** — the same address as in the privacy policy.
+**deskit-support@googlegroups.com** — the same address as in the privacy policy.

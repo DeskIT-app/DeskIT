@@ -13,7 +13,7 @@ LicenseUrl: https://github.com/DeskIT-app/DeskIT/blob/main/LICENSE
 Copyright: Copyright 2026 Yoav Shimron
 ShortDescription: Hebrew push-to-talk dictation that types at your cursor, on your own PC.
 Description: |-
-  The Win+H that Hebrew never got. Hold a key, speak Hebrew (with English words in it), let go, and the text lands where your cursor is — in any program. Transcription runs on your PC with the ivrit.ai Whisper model; nothing leaves the machine until you switch a cloud feature on with your own key, and every connection is listed in the app.
+  The Win+H that Hebrew never got. Hold a key, speak Hebrew (with English words in it), let go, and the text lands where your cursor is — in any program. Transcription runs on your PC with the ivrit.ai Whisper model, and your voice stays there. Your account keeps your settings, learned words and what you said in step across your devices, the words and the text locked with a key only your devices hold; a cloud feature sends text only once you switch it on with your own key, and every connection is listed in the app.
 Moniker: deskit
 Tags:
   - dictation
