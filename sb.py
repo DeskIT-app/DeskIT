@@ -167,6 +167,18 @@ REFRESH_MARGIN_S = 10
 NAME_MAX = 40
 #: How long the browser may take to come back with a code.
 SIGNIN_TIMEOUT_S = 180
+#: Moved on by stop_sign_in(): a sign-in whose listener started under another
+#: number stops waiting (the wizard's Start again, 2026-11-29).
+_signin_gen = [0]
+STOPPED_WORDS = "the sign-in was stopped"
+
+
+def stop_sign_in() -> None:
+    """Stop waiting for the browser: the person closed Google's page and came
+    back (the wizard's Start again). The waiting listener gives up within half
+    a second and leaves `_Callback.result` alone, so an answer meant for the
+    next sign-in stays the next sign-in's."""
+    _signin_gen[0] += 1
 #: The worker: first sync this long after start, then every CADENCE.
 FIRST_DELAY_S = 30.0
 CADENCE_S = 15 * 60.0
@@ -1192,14 +1204,22 @@ def _listen(timeout_s: float) -> tuple[http.server.HTTPServer, str]:
     return server, f"http://127.0.0.1:{server.server_port}/cb"
 
 
-def _wait_for_code(server: http.server.HTTPServer, timeout_s: float) -> str:
+def _wait_for_code(server: http.server.HTTPServer, timeout_s: float,
+                   gen: int | None = None) -> str:
+    """The code the browser brings back. With `gen` (sign_in_google's), a
+    stop_sign_in() ends the wait within half a second."""
     deadline = time.monotonic() + timeout_s
+    stopped = lambda: gen is not None and _signin_gen[0] != gen   # noqa: E731
     try:
-        while time.monotonic() < deadline and not _Callback.result:
-            server.timeout = max(0.5, min(5.0, deadline - time.monotonic()))
+        while time.monotonic() < deadline and not _Callback.result and not stopped():
+            server.timeout = max(0.5, min(0.5 if gen is not None else 5.0,
+                                          deadline - time.monotonic()))
             server.handle_request()
     finally:
         server.server_close()
+    if stopped():
+        # leave _Callback.result as it is: the next sign-in's listener owns it now
+        raise AccountError(STOPPED_WORDS)
     result = dict(_Callback.result)
     _Callback.result = {}
     if result.get("code"):
@@ -1229,6 +1249,7 @@ def sign_in_google(open_browser=None, timeout_s: float = SIGNIN_TIMEOUT_S) -> di
         raise AccountError("the account server is not configured in this build")
     import webbrowser
     opener = open_browser or webbrowser.open
+    gen = _signin_gen[0]
     verifier, challenge = _pkce()
     server, redirect = _listen(timeout_s)
     query = urllib.parse.urlencode({
@@ -1253,7 +1274,7 @@ def sign_in_google(open_browser=None, timeout_s: float = SIGNIN_TIMEOUT_S) -> di
         log.info("account: sign-in with Google started, listening on %s", redirect)
         if not opener(url):
             raise AccountError("the browser could not be opened")
-        code = _wait_for_code(server, timeout_s)
+        code = _wait_for_code(server, timeout_s, gen)
         session = _exchange(code, verifier)
     finally:
         _status["busy"] = ""
@@ -4185,7 +4206,7 @@ configure()
 __all__ = [
     "PROJECT_REF", "PUBLISHABLE_KEY", "configure", "configured", "base_url",
     "AccountError", "NotAllowed", "signed_in", "user", "device_id",
-    "device_name", "copy_name", "request_name", "ensure_profile", "sign_in_google", "sign_in_anonymous",
+    "device_name", "copy_name", "request_name", "ensure_profile", "sign_in_google", "sign_in_anonymous", "stop_sign_in",
     "set_name", "sign_out", "delete_account", "sync_now", "drain_outbox", "queued",
     "start_worker", "nudge", "status", "forget_cache", "REPORT_COLUMNS",
     "REQUIRED", "SIGNED_OUT_HOOKS", "LIVE_ENABLED", "STORES", "stop_live",

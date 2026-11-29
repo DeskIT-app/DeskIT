@@ -227,6 +227,8 @@ WORDS = {
     "account.bring_failed": ("Could not bring them right now — they arrive the next time the app "
                              "syncs. Opening DeskIT."),
     "account.failed": "Not signed in: {why}",
+    "account.restart": "Closed Google's page? Start again",
+    "account.restarted": "Stopped. Change what you need, then press the button again.",
     "account.terms": "Terms",
     "account.continue": "Continue",
     "account.link.title": "One more step: approve this PC from another device of yours",
@@ -1680,6 +1682,13 @@ class Wizard:
                    bg=bg).pack(side="right")
         self.account_line = self._line("", parent=f, bg=bg, colour=ui.DIM,
                                        size=9, width=INNER - 40, pady=(12, 0))
+        # the way back while Google's page is open (the owner's clean week,
+        # 2026-11-29: he closed it and came back); packed only while waiting
+        self.restart_link = tk.Label(f, text=WORDS["account.restart"], bg=bg,
+                                     fg=ui.ACCENT_TEXT, font=(ui.UI, 9, "underline"),
+                                     cursor="hand2", anchor="w")
+        self.restart_link.bind("<Button-1>", lambda _e: self._sign_in_restart())
+        self.account_card = card
         self._fit(card)
         other = self.sky.label(self.account_holder,
                                text=WORDS["account.other.have" if creating else "account.other.new"],
@@ -1696,6 +1705,51 @@ class Wizard:
             self.name_box.bind_entry("<Return>", lambda _e: self._sign_in())
             self.name_box.entry.focus_set()
             self._name_typed()
+        if getattr(self, "_account_state", "idle") == "waiting":
+            self._signin_waiting(True)     # a road switched while Google's page is open
+
+    def _signin_waiting(self, on: bool) -> None:
+        """While Google's page is open the name on screen is the name kept:
+        the field is read-only from the press until the sign-in ends or Start
+        again (the owner, 2026-11-29: a name changed while Google's page was
+        open was silently dropped and the first one kept), and Start again is
+        shown under the card. The Field's readonlybackground is its well, so
+        only the name dims while it is held."""
+        box = getattr(self, "name_box", None)
+        if box is not None and box.winfo_exists():
+            if on and str(box.entry.cget("state")) != "readonly":
+                box.held_fg = box.entry.cget("fg")
+                box.entry.configure(state="readonly", fg=ui.DIM)
+            elif not on and str(box.entry.cget("state")) == "readonly":
+                box.entry.configure(state="normal", fg=getattr(box, "held_fg", ui.FG))
+        link = getattr(self, "restart_link", None)
+        if link is None or not link.winfo_exists():
+            return
+        if on and not link.winfo_manager():
+            link.pack(anchor="w", pady=(4, 0))
+        elif not on and link.winfo_manager():
+            link.pack_forget()
+        card = getattr(self, "account_card", None)
+        if card is not None and card.winfo_exists():
+            self._fit(card)
+
+    def _sign_in_restart(self) -> None:
+        """Start again: the waiting sign-in stops (sb.stop_sign_in), its late
+        answer is left behind (the attempt number moves on), and the card is
+        as it was before the press."""
+        if getattr(self, "_account_state", "idle") != "waiting":
+            return
+        import sb
+        sb.stop_sign_in()
+        self._signin_attempt = getattr(self, "_signin_attempt", 0) + 1
+        self._account_state = "idle"
+        self._account_result = None
+        self._signin_waiting(False)
+        if self.account_line.winfo_exists():
+            self.account_line.configure(text=WORDS["account.restarted"], fg=ui.DIM)
+        if self.signin is not None:
+            self.signin.enable(True)
+        self._name_typed()
 
     def _name_typed(self) -> None:
         """The name is required: the Google button follows the field."""
@@ -2055,6 +2109,9 @@ class Wizard:
         self.account_name = name[:sb.NAME_MAX]
         self.account_line.configure(text=WORDS["account.waiting"], fg=ui.DIM)
         self.signin.enable(False)
+        self._signin_attempt = attempt = getattr(self, "_signin_attempt", 0) + 1
+        kept = self.account_name           # what the locked field says, kept as said
+        self._signin_waiting(True)
 
         def work() -> None:
             try:
@@ -2062,16 +2119,19 @@ class Wizard:
                 if gone is not None and gone.is_alive():
                     gone.join(15)         # Not you? still revoking: after it
                 who = sb.sign_in_google()
-                if self.account_name:
+                if attempt != self._signin_attempt:
+                    return                # Start again left this one behind
+                if kept:
                     # the name is a courtesy: a refusal is logged, the
                     # sign-in stands
                     try:
-                        who["name"] = sb.set_name(self.account_name) or who.get("name", "")
+                        who["name"] = sb.set_name(kept) or who.get("name", "")
                     except Exception as e:                 # noqa: BLE001
                         log.info("setup: the name was not kept (%s)", e)
-                self._account_result = {"who": who}
+                self._account_result = {"who": who, "attempt": attempt}
             except Exception as e:                         # noqa: BLE001
-                self._account_result = {"error": str(e)}
+                if attempt == self._signin_attempt:
+                    self._account_result = {"error": str(e), "attempt": attempt}
         threading.Thread(target=work, daemon=True, name="wizard-signin").start()
 
     def _account_poll(self) -> None:
@@ -2081,7 +2141,11 @@ class Wizard:
         result = getattr(self, "_account_result", None)
         if result is None:
             return
+        if result.get("attempt") != getattr(self, "_signin_attempt", 0):
+            self._account_result = None      # an attempt Start again left behind
+            return
         self._account_state = "idle"
+        self._signin_waiting(False)
         if result.get("who"):
             self.result.signed_in = True
             # the sign-in road owes its promise once the server answers

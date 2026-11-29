@@ -49,6 +49,8 @@
   "account.bringing": "Bringing your words, settings and what you said…",
   "account.bring_failed": "Could not bring them right now — they arrive the next time the app syncs. Opening DeskIT.",
   "account.failed": "Not signed in: {why}",
+  "account.restart": "Closed Google's page? Start again",
+  "account.restarted": "Stopped. Change what you need, then press the button again.",
   "account.terms": "Terms",
   "account.continue": "Continue",
   "account.link.title": "One more step: approve this PC from another device of yours",

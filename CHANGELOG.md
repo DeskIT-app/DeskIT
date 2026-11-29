@@ -16,6 +16,8 @@ owner speaking ("on my first update", "I asked"), never "the owner" or
 
 DeskIT is the name in front. Windows' list of installed apps, the About line in Settings and the winget package now say DeskIT, and security reports go to DeskIT's support address, deskit-support@googlegroups.com. My own name stays only where the law wants a person: in the licence and the small print of the privacy policy and the terms.
 
+The name I type when I create an account is the name that is kept. Setup used to let me change the name while Google's sign-in page was open, and then quietly kept the first one. Now the name is held from the moment I press Continue with Google. If I close Google's page and come back, "Closed Google's page? Start again" under the button gives the name back to me, and the button works again without waiting three minutes. The same link is on "I have an account".
+
 ## 1.0.8
 
 Getting the keyboard onto my phone is one page now. The QR code in Settings > Phone, the update note in the phone keyboard and the top of these notes open the keyboard's own page, with one Download button, instead of a release page where the file sat under thousands of words. The site's home page has a button for it too.
