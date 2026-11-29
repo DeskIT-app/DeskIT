@@ -26,14 +26,14 @@ There is nothing to type: no address, no token, no port.
 ## Installing the keyboard {#installing-the-keyboard}
 
 The keyboard is not on Google Play yet. It comes from DeskIT's own releases on GitHub, as one
-file named `DeskIT-keyboard-` and the version, for example `DeskIT-keyboard-1.0.7.apk`. Android
-calls installing a file like this "installing unknown apps", and it asks a few questions the
+file, `DeskIT-keyboard.apk` (each release also carries it under its version, for example
+`DeskIT-keyboard-1.0.8.apk`). Android calls installing a file like this "installing unknown apps", and it asks a few questions the
 first time. That is normal for any app from outside a store.
 
 1. **Get the file.** On the PC, **Settings > Phone** shows a code: point the phone's camera at
-   it, and the latest DeskIT release opens in the phone's browser. Or type
-   `github.com/DeskIT-app/DeskIT/releases/latest`. Under **Assets**, tap the file whose name
-   starts with `DeskIT-keyboard`.
+   it, and DeskIT's keyboard page opens in the phone's browser. Or type
+   `deskit-app.github.io/DeskIT/keyboard`. Tap **Download for Android** (the page starts in
+   Hebrew; the English half is below it, with the same button).
 2. **The browser's warning.** Chrome may say the file can harm your device. Tap
    **Download anyway**, then **Open** when it has downloaded.
 3. **Install unknown apps.** The first time, Android asks whether your browser may install

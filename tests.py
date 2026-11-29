@@ -9132,9 +9132,15 @@ def test_forget_goes_to_the_account_and_a_failure_is_said_in_words() -> None:
                     app._phone_status()
                 # the card has its words before the log has its line
                 assert _until(lambda: any("AccountError" in line for line in lines), 5), lines
-                sb.forget_device = refused
+                # words of its own: the earlier refused press logs "no network"
+                # after the redactor's reads, which can land once this handler is
+                # on, and would answer for this press
+                def no_route(d, c):
+                    raise OSError("no route to the account")
+                sb.forget_device = no_route
                 app.control_command("phone", {"do": "forget", "id": ident})
-                assert _until(lambda: any("OSError: no network" in line for line in lines), 5), lines
+                assert _until(lambda: any("OSError: no route to the account" in line
+                                          for line in lines), 5), lines
             finally:
                 logger.removeHandler(keep)
                 logger.setLevel(level)
@@ -9441,7 +9447,7 @@ def test_phone_api_version_fields() -> None:
     that of the running VERSION; apk_url is a real address on GitHub,
     never a path on this PC: this build's own keyboard (keyboard.json,
     which release.yml writes), a newer one from a feed that verified,
-    or else the latest release's page."""
+    or else the site's keyboard page."""
     import requests
 
     import server as server_mod

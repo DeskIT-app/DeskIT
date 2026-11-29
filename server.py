@@ -142,9 +142,9 @@ def api_version() -> dict:
     - a newer one from the update check (updates.available()), and only
       from a feed whose signature verified: the asset and digest the feed
       names (release.yml puts them in before the owner signs it);
-    - neither: the versionCode this PC's VERSION means, and the latest
-      release's page (phone.download_url), which has the keyboard on it
-      or will — never a file that may not exist.
+    - neither: the versionCode this PC's VERSION means, and the site's
+      keyboard page (phone.download_url), whose one button is the latest
+      release's keyboard — never a file that may not exist.
     The Play page is "" until Play is live."""
     import updates
     v = pc_version()
