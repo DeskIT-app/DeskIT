@@ -2099,10 +2099,13 @@ stop_empty_passes = true         # end the decode at an empty last pass;
 # digital silence, the two words stamped 40 and 20 ms long over it. faster-
 # whisper's own guard drops such words only with silence on BOTH sides, and an
 # invented ending is glued to the last real word. So the end of a recording is
-# held to the rest of the evidence, all of it at once: every trailing word
-# squeezed under 0.1 s by the aligner, anomalous by faster-whisper's own score,
-# over audio quieter than rolling.py's quiet bar, with real words before it.
-# A word said aloud is long, confident and loud, so "תודה" said stays.
+# held to the rest of the evidence: every trailing word squeezed under 0.1 s by
+# the aligner and anomalous by faster-whisper's own score, or a short last
+# segment the decoder doubts (avg_logprob under -0.7, the bar a whole window is
+# held to); and either way over audio quieter than rolling.py's quiet bar, with
+# real words before it. A word said aloud is long, confident and loud, so
+# "תודה" said stays. On the card, 2,318 decodes: 27 endings dropped, no word
+# of the truth.
 drop_invented_ending = true      # leave such an ending out of the text (the
                                  # sidecar's words keep it); false = the
                                  # text exactly as the decoder wrote it

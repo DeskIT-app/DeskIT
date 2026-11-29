@@ -946,13 +946,20 @@ exactly what classic did.
   gap before the token, or an outlying `avg_logprob`), not on the word.
   **The one that gates on evidence exists since 2026-11-29:**
   `local_whisper.invented_ending` (`[local] drop_invented_ending`) leaves
-  out of the TEXT a trailing run the aligner squeezed under 0.1 s a word,
-  anomalous by faster-whisper's own score, over audio under rolling.py's
-  quiet bar, with real words before it — the "תודה רבה." a fresh install
-  pasted after a latched dictation (40 and 20 ms over digital silence).
-  The sidecar's `words` keep it. Real last words are not squeezed (the
-  shortest of 64 dictations' was 80 ms) but ARE often stamped over quiet
-  (11% of all words by the median), so never drop on quiet alone.
+  out of the TEXT a trailing run the aligner squeezed under 0.1 s a word
+  and faster-whisper's own score calls anomalous, or a short last segment
+  the decoder doubts (avg_logprob under -0.7), either one over audio under
+  rolling.py's quiet bar, with real words before it — the "תודה רבה." a
+  fresh install pasted after a latched dictation (40 and 20 ms over
+  digital silence, a segment of its own at -0.92). The sidecar's `words`
+  keep it. Real last words are not squeezed (the shortest of 64
+  dictations' was 80 ms) but ARE often stamped over quiet (11% of all
+  words by the median), so never drop on quiet alone. **Why Dev never
+  shows it:** on the card, his recordings + 3.9 s of quiet, the public
+  model with no hotwords invented it 3 times in 64, with Dev's 40 hotwords
+  0, without the `initial_prompt` 0; every LoRA-trained night (night2 on,
+  Reversim's own transcripts already) 0-1, night15 (self-distilled, no
+  labels) 4. A new copy has no hotwords: this guard is its defence.
 - **A human correction went into the decoder prompt with no family
   gate, and the prompt is where the decoder gets its ideas.** The study
   pass always kept pure-Hebrew machine pairs out of the hotword list

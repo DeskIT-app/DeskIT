@@ -484,8 +484,10 @@ def _decoder_tally() -> dict:
 # and was followed by 3.9 s of near-digital silence (10 ms peaks <= 0.0001).
 # The sidecar's own words say what happened: the two words were stamped at
 # 3.82-3.86 s (p 0.35) and 3.86-3.88 s (p 0.90), 40 and 20 ms long, over that
-# silence; raw == text, no repair, no vocabulary. Two decodes of the second
-# reading did not hear them.
+# silence; raw == text, no repair, no vocabulary. Decoded again on the card
+# with the same settings they come back to the hundredth, as a segment of
+# their own at avg_logprob -0.92. Two decodes of the second reading did not
+# hear them.
 #
 # faster-whisper has a guard for exactly this (hallucination_silence_threshold)
 # and it could not fire: it drops a segment it scores as anomalous (its
@@ -493,26 +495,38 @@ def _decoder_tally() -> dict:
 # silence on BOTH sides of it, and an invented ending is glued to the last real
 # word (0.22 s here). At the end of a recording the silence before it is the
 # half that cannot be had, so this holds the ending to the other evidence the
-# decoder and the audio give, and asks for all of it:
-#   - every word of the trailing run was SQUEEZED by the aligner (shorter than
-#     SQUEEZED_S) — a real last word has the quiet after it to stretch into;
-#   - the run is anomalous by faster-whisper's own test (its scores add up to
-#     at least one a word, or three in all);
+# decoder and the audio give. An ending comes in one of two shapes:
+#   1. every word of the trailing run was SQUEEZED by the aligner (shorter
+#      than SQUEEZED_S) — a real last word has the quiet after it to stretch
+#      into — and the run is anomalous by faster-whisper's own test (its
+#      scores add up to at least one a word, or three in all); or
+#   2. the decoder's LAST segment, after another, at most DOUBTED_WORDS words
+#      in DOUBTED_S, is one it DOUBTS: its avg_logprob is under the bar the
+#      guards hold a whole window to (DOUBTED_LOGPROB) — it only passed
+#      because it shared its window with real speech;
+# and, either way, both of these must hold too:
 #   - the audio under it is QUIET by rolling.py's measure (the median 10 ms
 #     peak under rolling.quiet_threshold) — a real word is said over sound;
 #   - something real stays before it: a dictation is never emptied by this.
 # NOT a word list (AGENTS.md: he does end sentences with "תודה" and "בבקשה"):
 # the same words said aloud are long, confident and loud, and stay.
-# Measured 2026-11-29 over the 65 live decodes in both copies' recent\ (3,306
-# words, the GPU's own): it fires once, on that recording. The shortest real
+#
+# Measured 2026-11-29. Over the 65 live decodes in both copies' recent\ (3,306
+# words, the GPU's own) it fires once, on that recording. The shortest real
 # LAST word there is 80 ms; but 361 of the 3,306 real words are stamped over
 # quiet by the median (a word's span takes in the pause beside it), so quiet
 # alone is never enough, and neither is faster-whisper's segment test alone:
-# one real last segment of his scored anomalous by it (a 20 ms "היא" and a
-# p 0.16 "last" inside eight real words). On the CPU, 64 of his recordings
-# each followed by those 3.9 s of silence: the public model wrote the same
-# ending on 2 (40/20 ms, and 40/160 ms), this catches the first — a 160 ms
-# word is not squeezed, and that one is left in rather than risk a said one.
+# in a re-decode one real last segment of his scored anomalous by it (a 20 ms
+# "היא" and a p 0.16 "last" among nine real words). On the card at the live
+# settings, 2,318 decodes — his recordings as they were and each followed by
+# those 3.9 s of silence, 114 public FLEURS and WhatsApp clips with the same
+# quiet, the public model with and without hotwords and prompt, and 15
+# trained models — it dropped 27 endings, 19 of them a polite closing, and
+# not one word the truth has (his live text, or the reference). Real short
+# last segments had avg_logprob -0.28 at worst; invented ones -0.53 to
+# -0.99. The 10 polite closings it left were over a click or a breath (not
+# quiet), at -0.53 to -0.69, or stretched over seconds with VAD off: left in
+# rather than risk a said one.
 # [local] drop_invented_ending; the sidecar's `words` keep them (the decoder's
 # own output is never filtered), only the text loses them.
 
@@ -520,6 +534,14 @@ def _decoder_tally() -> dict:
 #: word_anomaly_score starts counting under 0.133 s and reaches half a point
 #: here.
 SQUEEZED_S = 0.1
+#: A last segment whose avg_logprob is under this is one the decoder doubts:
+#: hallucination_guards' log_prob_threshold, the bar a whole window is held
+#: to. Real short last segments measured -0.28 at worst, invented ones -0.53
+#: to -0.99 (2026-11-29, 2,318 decodes on the card).
+DOUBTED_LOGPROB = -0.7
+#: ...and it is short: at most this many words, in at most this long.
+DOUBTED_WORDS = 3
+DOUBTED_S = 1.0
 #: 10 ms, the chunk rolling.py measures quiet in.
 CHUNK_S = 0.01
 #: Tokens faster-whisper leaves out of its anomaly score (transcribe.py's
@@ -554,20 +576,20 @@ def chunk_peaks(audio) -> list[float]:
     return peaks
 
 
-def invented_ending(words, peaks) -> int:
-    """How many of the last `words` ((word, start, end, probability), times
-    in seconds from the start of the audio) are an ending the decoder
-    invented over the quiet -> 0 when there is none. `peaks` is the audio
-    as chunk_peaks gives it, or a callable that returns that list: it is
-    asked for only once the words themselves already look invented, so a
-    dictation that ends in speech costs nothing. The block above says what
-    each condition is for."""
-    words = list(words or [])
+def _mark(word) -> bool:
+    """A lone punctuation token."""
+    text = str(word[0]).strip()
+    return bool(text) and all(ch in _PUNCTUATION for ch in text)
+
+
+def _squeezed_run(words) -> int:
+    """Shape 1: the trailing run every word of which the aligner squeezed,
+    when faster-whisper's own test calls the run anomalous -> its length
+    (lone marks after it included), 0 when there is none."""
     run = 0
     counted: list[tuple] = []
     for word in reversed(words):
-        text = str(word[0]).strip()
-        if text and all(ch in _PUNCTUATION for ch in text):
+        if _mark(word):
             run += 1                     # a lone mark goes with the run
             continue
         try:
@@ -578,24 +600,63 @@ def invented_ending(words, peaks) -> int:
             break
         run += 1
         counted.append((start, end, p))
-    if not counted or run >= len(words):
+    if not counted:
         return 0
-    if not any(str(w[0]).strip()
-               and not all(ch in _PUNCTUATION for ch in str(w[0]).strip())
-               for w in words[:len(words) - run]):
-        return 0                         # nothing real would be left
     ordered = counted[::-1][:8]          # faster-whisper scores the first 8
     score = sum(word_anomaly(*w) for w in ordered)
-    if not (score >= 3 or score + 0.01 >= len(ordered)):
+    return run if score >= 3 or score + 0.01 >= len(ordered) else 0
+
+
+def _doubted_segment(words, segments) -> int:
+    """Shape 2: the decoder's LAST segment, after one at least, short, and
+    one it doubts as a whole — its avg_logprob under the bar the guards
+    hold a whole window to -> its word count, 0 when there is none.
+    `segments`: (avg_logprob, word count) per segment, in order, the
+    counts adding up to `words`."""
+    spoken = [(lp, n) for lp, n in (segments or []) if n]
+    if len(spoken) < 2 or sum(n for _, n in spoken) != len(words):
         return 0
+    logprob, count = spoken[-1]
+    if logprob is None or count > DOUBTED_WORDS:
+        return 0
+    try:
+        tail = words[-count:]
+        if float(logprob) >= DOUBTED_LOGPROB or \
+                float(tail[-1][2]) - float(tail[0][1]) > DOUBTED_S:
+            return 0
+    except (TypeError, ValueError, IndexError):
+        return 0
+    return count
+
+
+def invented_ending(words, peaks, segments=None) -> int:
+    """How many of the last `words` ((word, start, end, probability), times
+    in seconds from the start of the audio) are an ending the decoder
+    invented over the quiet -> 0 when there is none. `peaks` is the audio
+    as chunk_peaks gives it, or a callable that returns that list: it is
+    asked for only once the words themselves already look invented, so a
+    dictation that ends in speech costs nothing. `segments`, when given,
+    is (avg_logprob, word count) per segment of the decode, for the
+    second shape. The block above says what each condition is for."""
+    words = list(words or [])
+    run = max(_squeezed_run(words), _doubted_segment(words, segments))
+    if not run or run >= len(words):
+        return 0
+    if not any(str(w[0]).strip() and not _mark(w)
+               for w in words[:len(words) - run]):
+        return 0                         # nothing real would be left
+    timed = [w for w in words[-run:] if not _mark(w)] or words[-run:]
     if callable(peaks):
         peaks = peaks()
     peaks = list(peaks or [])
     if not peaks:
         return 0
     from rolling import quiet_threshold
-    begin = min(w[0] for w in counted)
-    stop = max(max(w[1] for w in counted), begin + CHUNK_S)
+    try:
+        begin = min(float(w[1]) for w in timed)
+        stop = max(max(float(w[2]) for w in timed), begin + CHUNK_S)
+    except (TypeError, ValueError, IndexError):
+        return 0
     first = max(0, int(begin / CHUNK_S + 1e-6))
     last = min(len(peaks), int(math.ceil(stop / CHUNK_S - 1e-6)))
     under = sorted(peaks[first:last])
@@ -1143,7 +1204,7 @@ class LocalWhisperTranscriber:
         # the live path's own check, so a witness that invented the same
         # ending cannot vouch for it (review.tail_drop)
         words = self._words_of(segments)
-        drop = self._ending(words, wav_bytes, quiet=True)
+        drop = self._ending(words, wav_bytes, segments, quiet=True)
         if drop:
             text = _text_keeping(segments, len(words) - drop)
         if text.strip(" .,!?").lower() in _HALLUCINATED_SILENCE:
@@ -1334,20 +1395,25 @@ class LocalWhisperTranscriber:
                     break
         return segs, text
 
-    def _ending(self, words, wav_bytes: bytes, quiet: bool = False) -> int:
+    def _ending(self, words, wav_bytes: bytes, segs=(),
+                quiet: bool = False) -> int:
         """How many of the last `words` (times from the start of
-        `wav_bytes`) of a decode that reached the END of its recording are
-        an invented ending (invented_ending) -> 0 while [local]
-        drop_invented_ending is off. Never fatal: a guard that fails costs
-        nothing but itself. `quiet` keeps the log line out (the second
-        reading's decodes: their dictation was already pasted)."""
+        `wav_bytes`; the words of `segs`, the decode's segments) of a
+        decode that reached the END of its recording are an invented
+        ending (invented_ending) -> 0 while [local] drop_invented_ending
+        is off. Never fatal: a guard that fails costs nothing but itself.
+        `quiet` keeps the log line out (the second reading's decodes: their
+        dictation was already pasted)."""
         if not self.drop_invented_ending or not words:
             return 0
 
         def peaks():
             return chunk_peaks(_pcm(wav_bytes))
         try:
-            count = invented_ending(words, peaks)
+            segments = [(getattr(s, "avg_logprob", None),
+                         len(getattr(s, "words", None) or []))
+                        for s in segs]
+            count = invented_ending(words, peaks, segments)
         except Exception as e:
             log.debug("invented-ending check skipped (%s)", e)
             return 0
@@ -1434,7 +1500,7 @@ class LocalWhisperTranscriber:
         except Exception as e:
             raise TranscriptionError(f"local transcription failed: {e}") from e
         words = self._words_of(segs)
-        drop = self._ending(words, wav_bytes)
+        drop = self._ending(words, wav_bytes, segs)
         if drop:
             text = _text_keeping(segs, len(words) - drop)
         window = self._settle(words, text)
@@ -1502,7 +1568,8 @@ class LocalWhisperTranscriber:
         # invented at; a window in the middle has speech after it. Asked
         # of every word the decode wrote, the lead's included, so the
         # real words before the ending may sit in the lead.
-        drop = self._ending(words, wav_bytes) if keep_s is None else 0
+        drop = self._ending(words, wav_bytes, segs) \
+            if keep_s is None else 0
         if (lead_s or keep_s is not None) and words:
             words, text = _trim(segs, lead_s, keep_s, drop_last=drop)
         elif drop:

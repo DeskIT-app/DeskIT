@@ -3662,6 +3662,88 @@ def test_an_invented_ending_on_the_quiet_is_dropped_and_a_said_one_stays():
     assert lw.invented_ending(said + invented, []) == 0
 
 
+def test_a_doubted_last_segment_over_the_quiet_is_dropped_too():
+    """The second shape, measured on the card the same night: the public
+    model wrote the same ending on his recordings followed by quiet with
+    its second word 160 ms long ("רבה." at 9.78-9.94 s), not squeezed, but
+    as a last segment of its own at avg_logprob -0.79 — under the -0.7 a
+    whole window is held to. Real short last segments measured -0.28 at
+    worst. Still over quiet only, still after real words, never long."""
+    from transcribers import local_whisper as lw
+
+    said = [("אני", 8.6, 8.76, 0.99), ("אנסה", 8.76, 8.98, 0.991),
+            ("את", 8.98, 9.1, 0.99), ("זה", 9.1, 9.3, 0.99),
+            ("בלייב.", 9.34, 9.74, 0.997)]
+    ending = [("תודה", 9.74, 9.78, 0.512), ("רבה.", 9.78, 9.94, 0.855)]
+    _wav, peaks = _ending_clip(9.76, 3.9)
+    two = [(-0.135, len(said)), (-0.793, len(ending))]
+    # not squeezed enough for the first shape...
+    assert lw.invented_ending(said + ending, peaks) == 0
+    # ...a doubted last segment of its own: dropped
+    assert lw.invented_ending(said + ending, peaks, two) == 2
+    # a segment with no words between them changes nothing
+    assert lw.invented_ending(said + ending, peaks,
+                              [two[0], (0.0, 0), two[1]]) == 2
+    # the decoder sure of it (a real "לא יודע." at -0.21): kept
+    assert lw.invented_ending(said + ending, peaks,
+                              [two[0], (-0.211, 2)]) == 0
+    # at the bar exactly: kept
+    assert lw.invented_ending(said + ending, peaks,
+                              [two[0], (lw.DOUBTED_LOGPROB, 2)]) == 0
+    # over sound: kept
+    _wav, loud = _ending_clip(10.5, 3.0)
+    assert lw.invented_ending(said + ending, loud, two) == 0
+    # one segment only: there is nothing it shared a window with
+    assert lw.invented_ending(said + ending, peaks,
+                              [(-0.9, len(said) + 2)]) == 0
+    # longer than DOUBTED_WORDS, or than DOUBTED_S: kept
+    four = [("א", 9.74, 9.86, 0.5), ("ב", 9.86, 9.98, 0.5),
+            ("ג", 9.98, 10.1, 0.5), ("ד", 10.1, 10.22, 0.5)]
+    assert lw.invented_ending(said + four, peaks,
+                              [(-0.1, len(said)), (-0.9, 4)]) == 0
+    slow = [("תודה", 9.76, 10.4, 0.5), ("רבה", 10.4, 10.9, 0.5)]
+    assert lw.invented_ending(said + slow, peaks,
+                              [(-0.1, len(said)), (-0.9, 2)]) == 0
+    # counts that do not add up to the words: nothing is guessed
+    assert lw.invented_ending(said + ending, peaks, [(-0.1, 3), (-0.9, 2)]) == 0
+    # no score at all (a decoder that gives none): the second shape is off
+    assert lw.invented_ending(said + ending, peaks,
+                              [(None, len(said)), (None, 2)]) == 0
+
+    # and through the decode: segments carry avg_logprob
+    class Word:
+        def __init__(self, word, start, end, p):
+            self.word, self.start, self.end, self.probability = (
+                word, start, end, p)
+
+    class Seg:
+        def __init__(self, text, words, lp):
+            self.text, self.words, self.avg_logprob = text, words, lp
+
+    segs = [Seg(" אני אנסה את זה בלייב.",
+                [Word(" " + w, s, e, p) for w, s, e, p in said], -0.135),
+            Seg(" תודה רבה.", [Word(" " + w, s, e, p) for w, s, e, p in ending],
+                -0.793)]
+
+    class FakeModel:
+        def transcribe(self, audio, **kw):
+            return list(segs), None
+
+    t = lw.LocalWhisperTranscriber.__new__(lw.LocalWhisperTranscriber)
+    t._model, t._english = FakeModel(), None
+    t._language, t._english_threshold = "he", 0.8
+    t._cleanup, t._fillers = False, ()
+    t._initial_prompt = None
+    t._guards, t._boilerplate = {}, ()
+    t._hotwords = None
+    wav, _ = _ending_clip(9.76, 3.9)
+    assert t.transcribe(wav, language="he") == "אני אנסה את זה בלייב."
+    assert t.decode_window(wav, 8.0, None).text == "אני אנסה את זה בלייב."
+    assert t.study_decode(wav) == "אני אנסה את זה בלייב."
+    assert [w[0] for w in t.last_words][-1] == "רבה.", \
+        "the sidecar keeps the decoder's words"
+
+
 def test_the_invented_ending_leaves_the_text_and_never_the_words():
     """Where invented_ending is asked, and what it changes: the TEXT of a
     decode that reaches the end of its recording — a whole one, the

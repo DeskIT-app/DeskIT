@@ -391,12 +391,14 @@ class LocalConfig:
     # empty, over its last 2.6 s of quiet. False = the loop as it was.
     stop_empty_passes: bool = True
     # Leave out of the text an ending the decoder invented over the quiet
-    # at the end of a recording: trailing words it squeezed under 0.1 s,
-    # anomalous by faster-whisper's own score, over audio rolling.py calls
-    # quiet (local_whisper.invented_ending). Measured 2026-11-29: the
-    # "תודה רבה." a fresh install pasted after a latched dictation, 40 and
-    # 20 ms over digital silence. The sidecar's words keep them. False =
-    # the text as the decoder wrote it.
+    # at the end of a recording: trailing words it squeezed under 0.1 s and
+    # faster-whisper's own score calls anomalous, or a short last segment
+    # it doubts (avg_logprob under -0.7), either one over audio rolling.py
+    # calls quiet, real words before it (local_whisper.invented_ending).
+    # Measured 2026-11-29: the "תודה רבה." a fresh install pasted after a
+    # latched dictation, 40 and 20 ms over digital silence; on the card,
+    # 2,318 decodes, 27 endings dropped and no word of the truth. The
+    # sidecar's words keep them. False = the text as the decoder wrote it.
     drop_invented_ending: bool = True
     # Make the release's language decision while the key is still held,
     # once 30 s of speech exist (LocalWhisperTranscriber.early_language):
