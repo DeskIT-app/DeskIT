@@ -59994,7 +59994,7 @@ def test_the_name_is_locked_while_google_is_open_and_start_again_frees_it():
             assert w.restart_link.cget("text") == firstrun.WORDS["account.restart"]
 
             # he closed Google's page and came back: Start again
-            w._sign_in_restart()
+            w._restart_sign_in()
             settle(w, 1.0)
             assert w._account_state == "idle"
             assert str(w.name_box.entry.cget("state")) == "normal"

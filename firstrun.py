@@ -1687,7 +1687,7 @@ class Wizard:
         self.restart_link = tk.Label(f, text=WORDS["account.restart"], bg=bg,
                                      fg=ui.ACCENT_TEXT, font=(ui.UI, 9, "underline"),
                                      cursor="hand2", anchor="w")
-        self.restart_link.bind("<Button-1>", lambda _e: self._sign_in_restart())
+        self.restart_link.bind("<Button-1>", lambda _e: self._restart_sign_in())
         self.account_card = card
         self._fit(card)
         other = self.sky.label(self.account_holder,
@@ -1733,7 +1733,7 @@ class Wizard:
         if card is not None and card.winfo_exists():
             self._fit(card)
 
-    def _sign_in_restart(self) -> None:
+    def _restart_sign_in(self) -> None:
         """Start again: the waiting sign-in stops (sb.stop_sign_in), its late
         answer is left behind (the attempt number moves on), and the card is
         as it was before the press."""
