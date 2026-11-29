@@ -12,6 +12,10 @@ owner speaking ("on my first update", "I asked"), never "the owner" or
 "his" (his word, 2026-09-21, on reading 1.0.2's notes on GitHub).
 `test_the_release_notes_are_english_only` holds both rules.
 
+## 1.0.9
+
+DeskIT is the name in front. Windows' list of installed apps, the About line in Settings and the winget package now say DeskIT, and security reports go to DeskIT's support address, deskit-support@googlegroups.com. My own name stays only where the law wants a person: in the licence and the small print of the privacy policy and the terms.
+
 ## 1.0.8
 
 Getting the keyboard onto my phone is one page now. The QR code in Settings > Phone, the update note in the phone keyboard and the top of these notes open the keyboard's own page, with one Download button, instead of a release page where the file sat under thousands of words. The site's home page has a button for it too.

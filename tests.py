@@ -44968,7 +44968,7 @@ def test_the_papers_are_beside_the_code():
         assert must in sec, must
     assert (REPO / "docs" / "privacy.md").exists() and (REPO / "docs" / "terms.md").exists()
     privacy = (REPO / "docs" / "privacy.md").read_text("utf-8")
-    for must in ("policy_version", "The controller is **DeskIT**", "%LOCALAPPDATA%\\DeskIT", "Anthropic PBC",
+    for must in ("policy_version", "Yoav Shimron", "%LOCALAPPDATA%\\DeskIT", "Anthropic PBC",
                  "Frankfurt", "NETWORK.md", "18 or over", "Credential Manager"):
         assert must in privacy, must
     terms = (REPO / "docs" / "terms.md").read_text("utf-8")
@@ -45295,10 +45295,10 @@ def test_release_workflow_has_every_step():
     assert "CycloneDX" in sb and "importlib" in sb
     winget = (REPO / ".github" / "workflows" / "winget.yml").read_text("utf-8")
     for must in ("types: [published]", "!github.event.release.prerelease", "secrets.WINGET_TOKEN",
-                 "wingetcreate.exe update YoavShimron.DeskIT", "--submit", "WINGET_TOKEN is not set"):
+                 "wingetcreate.exe update DeskIT.DeskIT", "--submit", "WINGET_TOKEN is not set"):
         assert must in winget, must
     import updates
-    assert updates.WINGET_ID == "YoavShimron.DeskIT"
+    assert updates.WINGET_ID == "DeskIT.DeskIT"
 
 
 def test_the_keyboard_builds_on_every_push_that_touches_it():
@@ -45386,24 +45386,25 @@ def test_winget_manifest_fields():
     import version
 
     w = REPO / "packaging" / "winget"
-    installer = (w / "YoavShimron.DeskIT.installer.yaml").read_text("utf-8")
+    installer = (w / "DeskIT.DeskIT.installer.yaml").read_text("utf-8")
     iss = (REPO / "packaging" / "DeskIT.iss").read_text("utf-8")
     app_id = re.search(r"^AppId=\{(\{[0-9A-F-]+\})", iss, re.M).group(1)
-    for must in ("PackageIdentifier: YoavShimron.DeskIT", "InstallerType: inno", "Scope: user",
+    for must in ("PackageIdentifier: DeskIT.DeskIT", "InstallerType: inno", "Scope: user",
                  "Silent: /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOLAUNCH /CHANNEL=winget",
                  "SilentWithProgress: /SILENT /SUPPRESSMSGBOXES /NORESTART /NOLAUNCH /CHANNEL=winget",
                  "UpgradeBehavior: install", f'ProductCode: "{app_id}_is1"', "Architecture: x64",
                  "releases/download/vx.y.z/DeskIT-Setup-x.y.z.exe", "ManifestVersion: 1.6.0"):
         assert must in installer, must
-    locale = (w / "YoavShimron.DeskIT.locale.en-US.yaml").read_text("utf-8")
+    locale = (w / "DeskIT.DeskIT.locale.en-US.yaml").read_text("utf-8")
     for must in ("License: Apache-2.0", "PrivacyUrl: https://deskit-app.github.io/DeskIT/privacy",
-                 "Publisher: Yoav Shimron", "PackageName: DeskIT", "- dictation", "- hebrew",
+                 "Publisher: DeskIT", "PackageName: DeskIT", "- dictation", "- hebrew",
                  "- speech-to-text", "- whisper", "- push-to-talk", "Win+H"):
         assert must in locale, must
-    he = (w / "YoavShimron.DeskIT.locale.he-IL.yaml").read_text("utf-8")
+    he = (w / "DeskIT.DeskIT.locale.he-IL.yaml").read_text("utf-8")
     assert "PackageLocale: he-IL" in he and "ManifestType: locale" in he
-    assert "ManifestType: version" in (w / "YoavShimron.DeskIT.yaml").read_text("utf-8")
-    assert "Yoav.DeskIT" not in installer + locale + he, "the superseded identifier"
+    assert "ManifestType: version" in (w / "DeskIT.DeskIT.yaml").read_text("utf-8")
+    assert "Yoav.DeskIT" not in installer + locale + he and "YoavShimron.DeskIT" not in installer + locale + he, \
+        "a superseded identifier"
     log = (REPO / "CHANGELOG.md").read_text("utf-8")
     assert re.search(rf"^## {re.escape(version.VERSION)}\s*$", log, re.M), \
         f"CHANGELOG.md has no '## {version.VERSION}' heading"

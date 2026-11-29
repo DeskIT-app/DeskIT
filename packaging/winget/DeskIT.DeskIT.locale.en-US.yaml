@@ -1,8 +1,8 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
-PackageIdentifier: YoavShimron.DeskIT
+PackageIdentifier: DeskIT.DeskIT
 PackageVersion: x.y.z
 PackageLocale: en-US
-Publisher: Yoav Shimron
+Publisher: DeskIT
 PublisherUrl: https://github.com/DeskIT-app/DeskIT
 PublisherSupportUrl: https://github.com/DeskIT-app/DeskIT/issues
 PrivacyUrl: https://deskit-app.github.io/DeskIT/privacy

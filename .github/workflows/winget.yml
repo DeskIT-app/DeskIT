@@ -37,7 +37,7 @@ jobs:
         run: |
           if (-not $env:WINGET_TOKEN) { Write-Warning "WINGET_TOKEN is not set: no winget PR. Run wingetcreate update by hand (10.6)."; exit 0 }
           Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
-          .\wingetcreate.exe update YoavShimron.DeskIT `
+          .\wingetcreate.exe update DeskIT.DeskIT `
             --urls "${{ steps.asset.outputs.url }}|x64" `
             --version "${{ steps.asset.outputs.version }}" `
             --submit --token $env:WINGET_TOKEN

@@ -85,7 +85,7 @@ ASSET_URL = re.compile(r"^https://github\.com/" + re.escape(REPO)
 APK_URL = re.compile(r"^https://github\.com/" + re.escape(REPO)
                      + r"/releases/download/v(?P<tag>[0-9][A-Za-z0-9.+-]{0,99})"
                      r"/DeskIT-keyboard-(?P=tag)\.apk\Z")
-WINGET_ID = "YoavShimron.DeskIT"
+WINGET_ID = "DeskIT.DeskIT"
 WINGET_COMMAND = f"winget upgrade {WINGET_ID}"
 CADENCE_S = 7 * 24 * 3600
 #: The first look after a start: late enough that a fresh install is

@@ -1,6 +1,6 @@
 # The winget manifests (DISTRIBUTION_PLAN.md 10.6)
 
-Three files as `wingetcreate` writes them, for `YoavShimron.DeskIT`, with
+Three files as `wingetcreate` writes them, for `DeskIT.DeskIT`, with
 `x.y.z` and the SHA-256 left as placeholders. The FIRST submission is by
 hand, once, so the owner reads every field (`wingetcreate new`, then a
 PR from his fork of microsoft/winget-pkgs); every later release is
