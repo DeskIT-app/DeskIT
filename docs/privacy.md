@@ -38,8 +38,15 @@ Everything personal lives on your PC, in `%LOCALAPPDATA%\DeskIT`:
 - `lookup_cache.json`, `logs\`, `models\`, `packs\`, `secrets\`;
 - pictures and clips go to your Pictures and Videos folders.
 
-Nothing leaves the PC until you switch a cloud feature on through its
-consent card. (The one thing DeskIT cannot hold back is what Microsoft
+Your voice stays on the PC. It leaves only inside a problem report you
+send, and only when you switch that report's Recording on. Signing in
+sends your account details to DeskIT's account server (section 4). The
+sync that comes with the account (the setup's last page turns it on,
+Settings > Account > Withdraw turns it off) sends your changed
+settings, and, locked with a key only your own devices hold, the words
+DeskIT learned, the text of what you said and your cloud keys. Anything
+else leaves only when you switch a cloud feature on through its
+consent card (section 3). (The one thing DeskIT cannot hold back is what Microsoft
 collects about its own WebView2 component while the desk is open as a
 web page — section 8.) To delete: Settings > Your data, per store, or "Delete
 everything on this PC"; the uninstaller asks "Remove my data too?".

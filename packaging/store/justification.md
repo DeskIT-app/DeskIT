@@ -21,10 +21,14 @@ for things a sandboxed app cannot do:
    notification to the running app over loopback.
 4. Windows Credential Manager, where the user's own API keys are kept.
 
-Speech is transcribed on the device by default; nothing leaves the PC
-without a consent switch that names the recipient, and every connection
-the app can make is listed in NETWORK.md and shown in the app's Network
-window.
+Speech is transcribed on the device, and the user's voice stays there.
+Signing in to the user's DeskIT account sends account details to
+DeskIT's account server, and the account's sync (one switch, on by
+default) sends the user's changed settings and, sealed under a key only
+the user's own devices hold, learned words, dictated text and cloud
+keys. Anything else needs a consent switch that names the recipient,
+and every connection the app can make is listed in NETWORK.md and shown
+in the app's Network window.
 
 Privacy policy: https://deskit-app.github.io/DeskIT/privacy
 Source code: https://github.com/DeskIT-app/DeskIT
