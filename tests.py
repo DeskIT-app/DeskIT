@@ -59909,6 +59909,146 @@ def test_first_sync_on_a_fresh_pc_pulls_and_does_not_echo():
 
 
 
+def test_the_name_is_locked_while_google_is_open_and_start_again_frees_it():
+    """Create an account (the owner's clean week, 2026-11-29): a name changed
+    while Google's page was open was silently dropped, the first one kept. From
+    the press of Continue with Google the field is read-only and Start again is
+    under the card; Start again stops the waiting sign-in (sb.stop_sign_in),
+    leaves its late answer behind and gives the field back; the name on screen
+    at the press is the name kept. sb's listener stops for it too."""
+    import firstrun
+    import privacy
+    import sb
+
+    # the listener: a stop ends the wait within a slice and leaves the
+    # shared callback result to whoever listens next
+    server, _url = sb._listen(5)
+    gen, out = sb._signin_gen[0], {}
+
+    def wait():
+        try:
+            sb._wait_for_code(server, 5, gen)
+        except sb.AccountError as e:
+            out["why"] = str(e)
+    th = threading.Thread(target=wait, daemon=True)
+    th.start()
+    time.sleep(0.2)
+    began = time.monotonic()
+    sb.stop_sign_in()
+    th.join(3)
+    assert not th.is_alive() and out.get("why") == sb.STOPPED_WORDS, out
+    assert time.monotonic() - began < 1.5, "the stop waited out a long slice"
+
+    cfg = dataclasses.replace(config_mod.load(REPO / "defaults.toml"),
+                              setup=config_mod.SetupConfig(done=False))
+    d, s, t = _layer_files()
+    person = {"email": "person@example.com", "id": "x", "is_anonymous": False}
+    signed, named, release = {"who": None}, [], threading.Event()
+
+    deaf = {"on": False}
+
+    def sign_in_google():
+        mine = sb._signin_gen[0]
+        while not release.is_set():
+            if sb._signin_gen[0] != mine and not deaf["on"]:
+                raise sb.AccountError(sb.STOPPED_WORDS)
+            time.sleep(0.02)
+        signed["who"] = dict(person)
+        return dict(person)
+
+    def settle(w, seconds=1.5, until=None):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            w.root.update()
+            w._drain()
+            if until is not None and until():
+                return
+            time.sleep(0.02)
+
+    nothing = {"portable": True, "model": None, "pack": None, "detector": None,
+               "recording": None, "tier": "gpu"}
+    with _patched(paths, "SETTINGS_FILE", s), _patched(paths, "STATE_FILE", t), \
+            _patched(paths, "VOCAB_FILE", d / "vocab.json"), \
+            _patched(sb, "user", lambda: signed["who"]), _patched(sb, "configured", lambda: True), \
+            _patched(sb, "has_synced_settings", lambda: False), \
+            _patched(sb, "sign_in_google", sign_in_google), \
+            _patched(sb, "set_name", lambda n: named.append(n) or n), \
+            _patched(firstrun.Wizard, "_came_back", lambda self, who: None):
+        assert str(_SCRATCH_HOME) in str(paths.CONSENT_FILE), paths.CONSENT_FILE
+        try:
+            w = firstrun.Wizard(cfg, facts={"tier": "gpu"}, offers=nothing)
+        except Exception as err:                             # noqa: BLE001
+            print(f"    (skipped: no Tk window — {err})")
+            return
+        try:
+            w.page = firstrun.PAGES.index("account")
+            w._show_page()
+            w._account_show("create")
+            assert not w.restart_link.winfo_manager(), "Start again before any press"
+
+            # a stopped attempt that comes back with a person anyway (the
+            # code was already on its way): ignored, no name kept, idle
+            deaf["on"] = True
+            w.name_box.entry.insert(0, "Old")
+            w._name_typed()
+            w._sign_in()
+            w._restart_sign_in()
+            release.set()
+            settle(w, 1.0)
+            assert named == [] and w._account_state == "idle", (named, w._account_state)
+            assert w._account_step == "create", w._account_step
+            release.clear()
+            deaf["on"] = False
+            signed["who"] = None
+
+            # leaving the page while waiting is a Start again too
+            w._sign_in()
+            before = sb._signin_gen[0]
+            w._show_page()                              # drawn again (Back, Next)
+            settle(w, 0.5)
+            assert sb._signin_gen[0] == before + 1, "the redraw did not stop it"
+            assert w._account_state == "idle"
+            w._account_show("create")
+            w.name_box.entry.delete(0, "end")
+            w.name_box.entry.insert(0, "Dana")
+            w._name_typed()
+            w._sign_in()
+            assert w._account_state == "waiting"
+            assert str(w.name_box.entry.cget("state")) == "readonly"
+            w.name_box.entry.insert("end", "x")          # read-only: Tk takes nothing
+            assert w.name_box.entry.get() == "Dana"
+            assert w.restart_link.winfo_manager() == "pack"
+            assert w.restart_link.cget("text") == firstrun.WORDS["account.restart"]
+
+            # he closed Google's page and came back: Start again
+            w._restart_sign_in()
+            settle(w, 1.0)
+            assert w._account_state == "idle"
+            assert str(w.name_box.entry.cget("state")) == "normal"
+            assert not w.restart_link.winfo_manager()
+            assert w.account_line.cget("text") == firstrun.WORDS["account.restarted"]
+            assert named == [] and signed["who"] is None, (named, signed)
+
+            w.name_box.entry.delete(0, "end")
+            w.name_box.entry.insert(0, "Dina")
+            w._name_typed()
+            w._sign_in()
+            assert w.name_box.entry.get() == "Dina"
+            release.set()
+            settle(w, 4, until=lambda: w._account_step == "signed")
+            assert w._account_step == "signed", w._account_step
+            assert named == ["Dina"], named
+        finally:
+            try:
+                w._close()
+            except Exception:                                # noqa: BLE001
+                pass
+            gc.collect()
+            for kind in privacy.SYNC_KINDS:
+                privacy.withdraw(kind)
+            privacy.withdraw("account")
+
+
 def test_no_account_no_dictation_until_a_sign_in():
     """The owner's rule (2026-09-18): with a configured project and no
     session the app locks — the state machine is held paused with the
