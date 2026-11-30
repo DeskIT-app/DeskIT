@@ -136,6 +136,9 @@ class Window:
     # local model still owes this dictation its proposal (polish.py,
     # `when = "cloud"`).
     polished_by: str | None = None
+    # The words an invented ending took off this stretch's text (the tail
+    # only: local_whisper.invented_ending), "" when none.
+    dropped: str = ""
 
 
 @dataclass

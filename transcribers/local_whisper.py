@@ -505,11 +505,15 @@ def _decoder_tally() -> dict:
 #      guards hold a whole window to (DOUBTED_LOGPROB) — it only passed
 #      because it shared its window with real speech;
 # and, either way, both of these must hold too:
-#   - the audio under it is QUIET by rolling.py's measure (the median 10 ms
-#     peak under rolling.quiet_threshold) — a real word is said over sound;
+#   - the audio under it is QUIET (quiet_bar: the median 10 ms peak under
+#     rolling.py's FLOOR, 0.003, whatever the clip's loud level) — a real
+#     word is said over sound, a soft one too;
 #   - something real stays before it: a dictation is never emptied by this.
 # NOT a word list (AGENTS.md: he does end sentences with "תודה" and "בבקשה"):
-# the same words said aloud are long, confident and loud, and stay.
+# the same words said aloud are long, confident and loud, and stay. Hebrew
+# decodes only (what it was measured on); and a cut the whole-text checks
+# after it would then eat (a stock phrase for silence, the boilerplate) is
+# not made. The words it takes go to transcripts.log as a DROPPED line.
 #
 # Measured 2026-11-29. Over the 65 live decodes in both copies' recent\ (3,306
 # words, the GPU's own) it fires once, on that recording. The shortest real
@@ -521,12 +525,14 @@ def _decoder_tally() -> dict:
 # settings, 2,318 decodes — his recordings as they were and each followed by
 # those 3.9 s of silence, 114 public FLEURS and WhatsApp clips with the same
 # quiet, the public model with and without hotwords and prompt, and 15
-# trained models — it dropped 27 endings, 19 of them a polite closing, and
-# not one word the truth has (his live text, or the reference). Real short
-# last segments had avg_logprob -0.28 at worst; invented ones -0.53 to
-# -0.99. The 10 polite closings it left were over a click or a breath (not
-# quiet), at -0.53 to -0.69, or stretched over seconds with VAD off: left in
-# rather than risk a said one.
+# trained models — it dropped 24 endings, 17 of them a polite closing, and
+# not one word the truth has (his live text, or the reference). The median
+# under every one was 0.003 or less (0.0029 at most); with the clip-relative
+# bar alone there were 27, the other 3 over 0.003-0.045, which is where a
+# soft said ending sits. Real short last segments had avg_logprob -0.28 at
+# worst; invented ones -0.53 to -0.99. The 12 polite closings it left were
+# over sound, at -0.53 to -0.69, or stretched over seconds with VAD off:
+# left in rather than risk a said one.
 # [local] drop_invented_ending; the sidecar's `words` keep them (the decoder's
 # own output is never filtered), only the text loses them.
 
@@ -651,7 +657,6 @@ def invented_ending(words, peaks, segments=None) -> int:
     peaks = list(peaks or [])
     if not peaks:
         return 0
-    from rolling import quiet_threshold
     try:
         begin = min(float(w[1]) for w in timed)
         stop = max(max(float(w[2]) for w in timed), begin + CHUNK_S)
@@ -662,9 +667,20 @@ def invented_ending(words, peaks, segments=None) -> int:
     under = sorted(peaks[first:last])
     if not under:
         return 0                         # stamped past the end of the audio
-    if under[len(under) // 2] >= quiet_threshold(peaks):
+    if under[len(under) // 2] >= quiet_bar(peaks):
         return 0                         # said over sound: a real word
     return run
+
+
+def quiet_bar(peaks) -> float:
+    """What the audio under an ending must stay below: rolling.py's quiet
+    bar (RATIO of the clip's own loud level) AND its absolute FLOOR,
+    whichever is lower — which is the FLOOR, 0.003, since the relative bar
+    is never under it. Relative alone let a loud clip's 0.045 through
+    (8% of 0.58), where a softly said real ending sits; his room is
+    0.0000-0.0009 and the 21:13 ending sat on 0.0000-0.0001."""
+    from rolling import FLOOR, quiet_threshold
+    return min(FLOOR, quiet_threshold(peaks))
 
 
 def real_length_on(mode: str, device: str) -> bool:
@@ -700,6 +716,10 @@ class LocalWhisperTranscriber:
     #: [local] drop_invented_ending (invented_ending): set by the builder,
     #: asked at every decode that reaches the end of a recording.
     drop_invented_ending = True
+    #: The words the last live decode's invented ending took off its text,
+    #: "" when none — main.py writes them to transcripts.log (DROPPED), the
+    #: way the sidecar keeps last_words.
+    last_dropped = ""
     #: Where the seconds went, for the log and the wizard: the ivrit
     #: load, its warm-up, the English load and ITS warm-up — each alone,
     #: so a slow start can be read instead of guessed at.
@@ -1202,11 +1222,14 @@ class LocalWhisperTranscriber:
         except Exception as e:
             raise TranscriptionError(f"study decode failed: {e}") from e
         # the live path's own check, so a witness that invented the same
-        # ending cannot vouch for it (review.tail_drop)
-        words = self._words_of(segments)
-        drop = self._ending(words, wav_bytes, segments, quiet=True)
-        if drop:
-            text = _text_keeping(segments, len(words) - drop)
+        # ending cannot vouch for it (review.tail_drop) — the Hebrew
+        # plans only: the general model's witness is left as it heard
+        if not general:
+            words = self._words_of(segments)
+            text, _dropped = self._ending(
+                words, wav_bytes, segments, chosen, text,
+                lambda n: _text_keeping(segments, len(words) - n),
+                quiet=True)
         if text.strip(" .,!?").lower() in _HALLUCINATED_SILENCE:
             return ""
         if self._boilerplate:
@@ -1395,17 +1418,26 @@ class LocalWhisperTranscriber:
                     break
         return segs, text
 
-    def _ending(self, words, wav_bytes: bytes, segs=(),
-                quiet: bool = False) -> int:
-        """How many of the last `words` (times from the start of
-        `wav_bytes`; the words of `segs`, the decode's segments) of a
-        decode that reached the END of its recording are an invented
-        ending (invented_ending) -> 0 while [local] drop_invented_ending
-        is off. Never fatal: a guard that fails costs nothing but itself.
-        `quiet` keeps the log line out (the second reading's decodes: their
-        dictation was already pasted)."""
-        if not self.drop_invented_ending or not words:
-            return 0
+    def _ending(self, words, wav_bytes: bytes, segs, language: str,
+                text: str, cut_text, quiet: bool = False) -> tuple[str, str]:
+        """A decode that reached the END of its recording, without its
+        invented ending (invented_ending) -> (text, the dropped words as
+        one string, "" when nothing was dropped). `words` are the words of
+        `segs` (the decode's segments), times from the start of
+        `wav_bytes`; `text` is the decode's text and `cut_text(n)` the
+        same text without its last n words.
+
+        Left as it came: while [local] drop_invented_ending is off; for a
+        language the guard was not measured on (Hebrew only — an English
+        decode and the general model's witness are untouched); and when
+        the text without the ending would be eaten whole by the checks
+        after it (a stock phrase for silence, the boilerplate tail) that
+        left the text with it alone — a said "תודה רבה" plus an invented
+        word would otherwise paste nothing. Never fatal: a guard that
+        fails costs nothing but itself. `quiet` keeps the log line out
+        (the second reading's decodes: their dictation was pasted)."""
+        if not self.drop_invented_ending or not words or language != "he":
+            return text, ""
 
         def peaks():
             return chunk_peaks(_pcm(wav_bytes))
@@ -1414,17 +1446,36 @@ class LocalWhisperTranscriber:
                          len(getattr(s, "words", None) or []))
                         for s in segs]
             count = invented_ending(words, peaks, segments)
+            if not count:
+                return text, ""
+            cut = cut_text(count)
+            if self._eaten(cut) and not self._eaten(text):
+                if not quiet:
+                    log.info("decoder: an invented-looking ending of %d "
+                             "word(s) kept — without it the checks after "
+                             "it would take the whole text", count)
+                return text, ""
         except Exception as e:
             log.debug("invented-ending check skipped (%s)", e)
-            return 0
-        if count and not quiet:
-            # counted, never a word (D8): the words themselves stay in
-            # the sidecar's `words`, the decoder's own output
-            cut = words[-count:]
-            log.info("decoder: dropped an invented ending — %d word(s) "
-                     "squeezed into %.2f s at the end, over quiet", count,
-                     max(0.0, float(cut[-1][2]) - float(cut[0][1])))
-        return count
+            return text, ""
+        gone = words[-count:]
+        if not quiet:
+            # counted, never a word (D8): the words go to transcripts.log
+            # (main.App._note_dropped) and stay in the sidecar's `words`
+            log.info("decoder: dropped an invented ending — %d word(s) in "
+                     "%.2f s at the end, over quiet", count,
+                     max(0.0, float(gone[-1][2]) - float(gone[0][1])))
+        dropped = cleanup_mod.strip_bidi_controls(
+            " ".join(str(w[0]).strip() for w in gone)).strip()
+        return cut, dropped
+
+    def _eaten(self, text: str) -> bool:
+        """Would _settle's whole-text checks take this text away, or cut
+        its tail: a stock phrase for silence, the boilerplate?"""
+        if text.strip(" .,!?").lower() in _HALLUCINATED_SILENCE:
+            return True
+        return bool(self._boilerplate) and bool(
+            cleanup_mod.strip_trailing_boilerplate(text, self._boilerplate)[1])
 
     @staticmethod
     def _words_of(segs) -> list[tuple]:
@@ -1500,14 +1551,15 @@ class LocalWhisperTranscriber:
         except Exception as e:
             raise TranscriptionError(f"local transcription failed: {e}") from e
         words = self._words_of(segs)
-        drop = self._ending(words, wav_bytes, segs)
-        if drop:
-            text = _text_keeping(segs, len(words) - drop)
+        text, dropped = self._ending(
+            words, wav_bytes, segs, chosen, text,
+            lambda n: _text_keeping(segs, len(words) - n))
         window = self._settle(words, text)
         self.last_words = window.words
         self.last_removed = window.removed
         self.last_warning = window.warning
         self.last_windows = []
+        self.last_dropped = dropped
         text = window.text
         if not text:
             return ""        # treated as "no speech"
@@ -1562,19 +1614,25 @@ class LocalWhisperTranscriber:
                                       wav_bytes)
         except Exception as e:
             raise TranscriptionError(f"local transcription failed: {e}") from e
-        words = self._words_of(segs)
+        decoded = words = self._words_of(segs)
+        trimmed = bool((lead_s or keep_s is not None) and words)
+        if trimmed:
+            words, text = _trim(segs, lead_s, keep_s)
         # keep_s None: the stretch runs to the end of the recording (the
         # tail, transcribe_with_head), the one window an ending can be
         # invented at; a window in the middle has speech after it. Asked
         # of every word the decode wrote, the lead's included, so the
         # real words before the ending may sit in the lead.
-        drop = self._ending(words, wav_bytes, segs) \
-            if keep_s is None else 0
-        if (lead_s or keep_s is not None) and words:
-            words, text = _trim(segs, lead_s, keep_s, drop_last=drop)
-        elif drop:
-            text = _text_keeping(segs, len(words) - drop)
-        return self._settle(words, text)
+        dropped = ""
+        if keep_s is None:
+            text, dropped = self._ending(
+                decoded, wav_bytes, segs, self._language, text,
+                (lambda n: _trim(segs, lead_s, keep_s, drop_last=n)[1])
+                if trimmed else
+                (lambda n: _text_keeping(segs, len(decoded) - n)))
+        window = self._settle(words, text)
+        window.dropped = dropped
+        return window
 
     def transcribe_with_head(self, wav_bytes: bytes, head,
                              language: str | None = None) -> str:
@@ -1634,6 +1692,8 @@ class LocalWhisperTranscriber:
                            for w in windows
                            for word, begin, end, p in w.words]
         self.last_removed = [r for w in windows for r in w.removed]
+        self.last_dropped = " ".join(w.dropped for w in windows
+                                     if getattr(w, "dropped", ""))
         self.last_warning = next((w.warning for w in windows if w.warning),
                                  None)
         # The windows as they went into this text, the tail's included,

@@ -949,12 +949,15 @@ exactly what classic did.
   out of the TEXT a trailing run the aligner squeezed under 0.1 s a word
   and faster-whisper's own score calls anomalous, or a short last segment
   the decoder doubts (avg_logprob under -0.7), either one over audio under
-  rolling.py's quiet bar, with real words before it — the "תודה רבה." a
-  fresh install pasted after a latched dictation (40 and 20 ms over
-  digital silence, a segment of its own at -0.92). The sidecar's `words`
-  keep it. Real last words are not squeezed (the shortest of 64
-  dictations' was 80 ms) but ARE often stamped over quiet (11% of all
-  words by the median), so never drop on quiet alone. **Why Dev never
+  rolling.py's FLOOR (0.003, absolute: a bar relative to a loud clip let
+  0.045 through, where a soft said ending sits), with real words before
+  it, in a Hebrew decode — the "תודה רבה." a fresh install pasted after a
+  latched dictation (40 and 20 ms over digital silence, a segment of its
+  own at -0.92). The words go to transcripts.log as `DROPPED | invented
+  ending | ...` under the OK line, and stay in the sidecar's `words`. Real
+  last words are not squeezed (the shortest of 64 dictations' was 80 ms)
+  but ARE often stamped over quiet (11% of all words by the median), so
+  never drop on quiet alone. **Why Dev never
   shows it:** on the card, his recordings + 3.9 s of quiet, the public
   model with no hotwords invented it 3 times in 64, with Dev's 40 hotwords
   0, without the `initial_prompt` 0; every LoRA-trained night (night2 on,

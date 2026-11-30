@@ -395,13 +395,26 @@ class Decoded(tuple):
     seconds on its stages line (PHONE_LINK_PLAN.md stage 2)."""
 
     def __new__(cls, text: str, backend: str, words=(), windows=(), warning=None,
-                timing=None):
+                timing=None, dropped=""):
         self = super().__new__(cls, (text, backend))
         self.words = list(words or [])
         self.windows = list(windows or [])
         self.warning = warning
         self.timing = dict(timing or {})
+        # the words an invented ending took off the text
+        # (local_whisper.invented_ending), for transcripts.log's DROPPED line
+        self.dropped = str(dropped or "")
         return self
+
+
+def _note_dropped(decoded) -> None:
+    """The words an invented ending took off the text, written right under
+    its OK line: transcripts.log is where words may go (D8 — app.log says
+    only how many), and the 50-recording recent\\ ring would lose them. A
+    bare pair (a test's own _transcribe) or no decode says nothing."""
+    dropped = getattr(decoded, "dropped", "") if decoded is not None else ""
+    if dropped:
+        transcript_log.info("DROPPED | invented ending | %s", dropped)
 
 
 class App:
@@ -4196,6 +4209,7 @@ class App:
         windows = list(getattr(decoded, "windows", None) or [])
         transcript_log.info("OK | PHONE | %s | %.1fs latency | %s",
                             backend, time.monotonic() - started, text)
+        _note_dropped(decoded)
         raw = text.strip()
         # Same blocking pass the desktop runs, under the same ceiling: both
         # have somebody waiting on the other end of it — and the same
@@ -6194,7 +6208,8 @@ class App:
                                getattr(ran, "last_words", None),
                                getattr(ran, "last_windows", None),
                                getattr(ran, "last_warning", None),
-                               getattr(ran, "last_timing", None))
+                               getattr(ran, "last_timing", None),
+                               getattr(ran, "last_dropped", ""))
             except (RateLimitError, TooLongForCloud) as e:
                 local = self._local_backend()
                 if local is None:
@@ -6208,7 +6223,8 @@ class App:
                 return Decoded(text, local.name,
                                getattr(local, "last_words", None), (),
                                getattr(local, "last_warning", None),
-                               getattr(local, "last_timing", None))
+                               getattr(local, "last_timing", None),
+                               getattr(local, "last_dropped", ""))
 
     def _worker(self) -> None:
         while True:
@@ -7458,6 +7474,7 @@ class App:
         # paste it — this file is the recovery path.
         transcript_log.info("OK | %.1fs | %s | %.1fs latency | %s",
                             seconds, backend, latency, text)
+        _note_dropped(decoded)
         self._nudge_sync("history")
         cleaned = text.strip()
         if not cleaned:
