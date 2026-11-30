@@ -12,6 +12,10 @@ owner speaking ("on my first update", "I asked"), never "the owner" or
 "his" (his word, 2026-09-21, on reading 1.0.2's notes on GitHub).
 `test_the_release_notes_are_english_only` holds both rules.
 
+## 1.0.9-beta.2
+
+A pre-release of 1.0.9, for testing the installer and the update before 1.0.9 itself. What is in it is the 1.0.9 section below.
+
 ## 1.0.9
 
 DeskIT is the name in front. Windows' list of installed apps and the About line in Settings now say DeskIT, and security reports go to DeskIT's support address, deskit-support@googlegroups.com. My own name stays only where the law wants a person: in the licence and the small print of the privacy policy and the terms.
