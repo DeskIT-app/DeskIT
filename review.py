@@ -183,11 +183,17 @@ def apply_changes(text: str, changes: list[dict]) -> str:
             # "קובץ ," is not a sentence: the mark the tail left behind
             # belongs to the words that are gone.
             tail = re.sub(r"^[\s,;:\-–—]+", "", tail)
-            out = (head + (" " if tail and not tail[0] in ".!?" else "")
+            # "…" (a trailing-off, cleanup.ELLIPSIS) ends a sentence
+            # the way a full stop does: it stays, glued to the last word
+            out = (head + (" " if tail and not tail[0] in ".!?\u2026"
+                           else "")
                    + tail).rstrip(" ,;:-–—")
         else:
             out = out[:s] + str(change.get("after", "")) + out[e:]
-    return re.sub(r"\s+([,.!?:;])", r"\1", out).strip()
+    # closed before every mark but a trailing-off that runs straight into
+    # a word ("…ואז"), as cleanup.tidy_spacing leaves it
+    return re.sub(r"\s+(?![.\u2026]*\u2026[.\u2026]*[\w֐-׿])"
+                  r"([,.!?:;\u2026])", r"\1", out).strip()
 
 
 def is_rtl(text: str) -> bool:
@@ -644,9 +650,38 @@ def needs_review(item) -> bool:
     return int((meta.get("review") or {}).get("engine", 0)) < ENGINE
 
 
+def undoes_built_in(change: dict, keep) -> bool:
+    """Does this replacement put a live built-in pair's output back the
+    way the decoder wrote it ("DeskIT" -> "דסקית")? The re-decodes are
+    made with no vocabulary, so every one of them hears "דסקית" and such a
+    proposal always has its witnesses; approved, it would put the Hebrew
+    spelling back in the field and teach nothing. `keep` is
+    Vocab.live_built_in(): a form the person kept as heard is not live,
+    so a proposal to restore it stands. Equal word counts, and every word
+    that differs is such a reversal."""
+    if not keep or change.get("kind") != "replace":
+        return False
+    bw, aw = words(change.get("before", "")), words(change.get("after", ""))
+    if len(bw) != len(aw):
+        return False
+    moved = [(b, a) for b, a in zip(bw, aw) if b.lower() != a.lower()]
+    return bool(moved) and all(vocab_mod.undoes_built_in(b, a, keep)
+                               for b, a in moved)
+
+
+def _keeping(changes: list[dict], keep) -> list[dict]:
+    """`changes` without the ones that undo a live built-in pair."""
+    out = [c for c in changes if not undoes_built_in(c, keep)]
+    if len(out) != len(changes):
+        # D8: a count, never the words
+        log.info("second reading: %d change(s) that would undo the "
+                 "product's own name dropped", len(changes) - len(out))
+    return out
+
+
 def read_one(item, transcriber, *, reader=None, model_lock=None, pause=None,
              glossary=(), context=(), max_changes: int = 4,
-             witness: int = 2, repair=None) -> dict | None:
+             witness: int = 2, repair=None, keep=()) -> dict | None:
     """Read one recording. The result dict (what the sidecar keeps), or
     None when `pause` asked to stop — the clip stays unread and is taken
     from the top later.
@@ -693,10 +728,11 @@ def read_one(item, transcriber, *, reader=None, model_lock=None, pause=None,
         proposals = reader.ask(final, texts, glossary, context)
         if proposals is not None:
             used_llm = True
-            changes += validate(final, proposals, texts,
-                                taken=[tuple(tail["span"])] if tail else (),
-                                max_changes=max_changes, glossary=glossary,
-                                witness=witness)
+            changes += _keeping(validate(
+                final, proposals, texts,
+                taken=[tuple(tail["span"])] if tail else (),
+                max_changes=max_changes, glossary=glossary,
+                witness=witness), keep)
     used_repair = False
     if repair is not None and not (meta.get("repair") or "").strip() \
             and len(changes) < max_changes:
@@ -708,10 +744,10 @@ def read_one(item, transcriber, *, reader=None, model_lock=None, pause=None,
             repaired = None
         if repaired and repaired.strip() and repaired.strip() != final:
             used_repair = True
-            changes += changes_from_repair(
+            changes += _keeping(changes_from_repair(
                 final, repaired.strip(), texts,
                 taken=[tuple(c["span"]) for c in changes],
-                max_changes=max_changes - len(changes))
+                max_changes=max_changes - len(changes)), keep)
     changes = changes[:max_changes]
     return {"engine": ENGINE,
             "when": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -765,6 +801,14 @@ def decoder_form(text: str, raw: str, span) -> str:
             or hi - lo > vocab_mod.MAX_SPAN_WORDS:
         return ""
     return " ".join(rw[lo:hi])
+
+
+def _live_built_in(vocab) -> list[tuple[str, str]]:
+    """vocab.live_built_in(), or nothing from a missing or broken store."""
+    try:
+        return list(vocab.live_built_in())
+    except Exception:                     # noqa: BLE001 — a broken store
+        return []
 
 
 def glossary_for(vocab, text: str, limit: int = 30) -> list[tuple[str, str]]:
@@ -1182,7 +1226,8 @@ class Engine:
                                   (item.meta.get("text") or "")),
             max_changes=self._rcfg.max_changes,
             witness=int(getattr(self._rcfg, "witness", 2)),
-            repair=self._repair)
+            repair=self._repair,
+            keep=_live_built_in(self._vocab))
         if result is None:
             # A dictation took the GPU mid-reading. Back of the queue,
             # a little later; after six tries it is read regardless.
@@ -1432,7 +1477,8 @@ def review_all(cfg, app_dir: Path, pause_s: float = 4.0) -> int:
         result = read_one(item, transcriber, reader=reader,
                           glossary=glossary_for(v, live),
                           max_changes=cfg.review.max_changes,
-                          witness=int(getattr(cfg.review, "witness", 2)))
+                          witness=int(getattr(cfg.review, "witness", 2)),
+                          keep=_live_built_in(v))
         if result is None:
             continue
         totals["clips"] += 1
