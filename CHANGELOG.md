@@ -22,6 +22,10 @@ DeskIT no longer adds a thank-you I never said. When I stopped talking and the r
 
 DeskIT spells its own name. On a new install, saying "DeskIT" used to come out in Hebrew letters until I taught it. Now every install writes DeskIT from the first dictation. If I want the Hebrew spelling instead, I correct it once and it stays the way I said it.
 
+When I trail off in the middle of a sentence, the text now shows three dots there, instead of a full stop that cut the sentence in two.
+
+Setup's first page now says exactly what leaves my PC: my voice stays on it unless I add it to a problem report; signing in sends my account details and the sync sends my settings; learned words, what I said and my cloud keys sync locked, for my devices only; anything else leaves only when I turn it on myself. The installer, the website and the guide say the same.
+
 ## 1.0.8
 
 Getting the keyboard onto my phone is one page now. The QR code in Settings > Phone, the update note in the phone keyboard and the top of these notes open the keyboard's own page, with one Download button, instead of a release page where the file sat under thousands of words. The site's home page has a button for it too.
