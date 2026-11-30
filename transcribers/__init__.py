@@ -51,6 +51,9 @@ def configure(backend, cfg):
     if hasattr(backend, "stop_empty_passes"):
         backend.stop_empty_passes = bool(
             getattr(getattr(cfg, "local", None), "stop_empty_passes", True))
+    if hasattr(backend, "drop_invented_ending"):
+        backend.drop_invented_ending = bool(getattr(
+            getattr(cfg, "local", None), "drop_invented_ending", True))
     return backend
 
 

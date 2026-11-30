@@ -395,13 +395,29 @@ class Decoded(tuple):
     seconds on its stages line (PHONE_LINK_PLAN.md stage 2)."""
 
     def __new__(cls, text: str, backend: str, words=(), windows=(), warning=None,
-                timing=None):
+                timing=None, dropped=""):
         self = super().__new__(cls, (text, backend))
         self.words = list(words or [])
         self.windows = list(windows or [])
         self.warning = warning
         self.timing = dict(timing or {})
+        # the words an invented ending took off the text
+        # (local_whisper.invented_ending), for transcripts.log's DROPPED line
+        self.dropped = str(dropped or "")
         return self
+
+
+def _note_dropped(decoded) -> None:
+    """The words an invented ending took off the text, written right under
+    its OK (or DRAINED) line: transcripts.log is where words may go (D8 —
+    app.log says only how many), and the 50-recording recent\\ ring would
+    lose them. `decoded`: a Decoded, or the words themselves as a string;
+    a bare pair (a test's own _transcribe) or None says nothing."""
+    dropped = (decoded if isinstance(decoded, str)
+               else getattr(decoded, "dropped", "") if decoded is not None
+               else "")
+    if dropped:
+        transcript_log.info("DROPPED | invented ending | %s", dropped)
 
 
 class App:
@@ -4196,6 +4212,7 @@ class App:
         windows = list(getattr(decoded, "windows", None) or [])
         transcript_log.info("OK | PHONE | %s | %.1fs latency | %s",
                             backend, time.monotonic() - started, text)
+        _note_dropped(decoded)
         raw = text.strip()
         # Same blocking pass the desktop runs, under the same ceiling: both
         # have somebody waiting on the other end of it — and the same
@@ -6144,16 +6161,24 @@ class App:
         asked = list(self._question_texts)
         self._question_texts = []
         out: list[str] = []
+        dropped: list[str] = []
         backend = ""
         for was_question, part in pieces:
             said = asked.pop(0).strip() if (was_question and asked) else ""
             if not said:
-                said, used = self._transcribe(part, language)
+                got = self._transcribe(part, language)
+                said, used = got[0], got[1]
                 backend = used or backend
                 said = said.strip()
+                # each piece ends where its recording does, so each may
+                # lose an invented ending: all of them for the DROPPED line
+                if getattr(got, "dropped", ""):
+                    dropped.append(got.dropped)
             if said:
                 out.append(said)
-        return " ".join(out), backend or "local"
+        # a pair, as before, carrying what the pieces dropped (_note_dropped)
+        return Decoded(" ".join(out), backend or "local",
+                       dropped=" ".join(dropped))
 
     def _transcribe(self, wav: bytes,
                     language: str | None = None,
@@ -6194,7 +6219,8 @@ class App:
                                getattr(ran, "last_words", None),
                                getattr(ran, "last_windows", None),
                                getattr(ran, "last_warning", None),
-                               getattr(ran, "last_timing", None))
+                               getattr(ran, "last_timing", None),
+                               getattr(ran, "last_dropped", ""))
             except (RateLimitError, TooLongForCloud) as e:
                 local = self._local_backend()
                 if local is None:
@@ -6208,7 +6234,8 @@ class App:
                 return Decoded(text, local.name,
                                getattr(local, "last_words", None), (),
                                getattr(local, "last_warning", None),
-                               getattr(local, "last_timing", None))
+                               getattr(local, "last_timing", None),
+                               getattr(local, "last_dropped", ""))
 
     def _worker(self) -> None:
         while True:
@@ -7364,6 +7391,7 @@ class App:
         # The decode's own words and windows, as values (Decoded): a phone
         # dictation decoded meanwhile is never read in their place.
         decoded = None
+        pieced = None        # the pieces' own Decoded: what they dropped
         no_model = False     # the model is not on disk: said as such
         # What the rolling transcriber finished while the key was held.
         # finish() waits for the decode it is in the middle of, if any —
@@ -7382,8 +7410,8 @@ class App:
             attempt += 1
             try:
                 if pieces and len(pieces) > 1:
-                    text, backend = self._transcribe_pieces(pieces,
-                                                            language)
+                    pieced = self._transcribe_pieces(pieces, language)
+                    text, backend = pieced[0], pieced[1]
                 else:
                     decoded = self._transcribe(wav, language, head)
                     text, backend = decoded[0], decoded[1]
@@ -7458,6 +7486,7 @@ class App:
         # paste it — this file is the recovery path.
         transcript_log.info("OK | %.1fs | %s | %.1fs latency | %s",
                             seconds, backend, latency, text)
+        _note_dropped(decoded if decoded is not None else pieced)
         self._nudge_sync("history")
         cleaned = text.strip()
         if not cleaned:
@@ -7897,6 +7926,9 @@ def drain(cfg: config_mod.Config) -> int:
             continue
         transcript_log.info("DRAINED | %.1fs | %s | %s", item.seconds,
                             transcriber.name, text)
+        # the recording is deleted next and no sidecar is kept: this line is
+        # the only place an invented ending's words are left
+        _note_dropped(str(getattr(transcriber, "last_dropped", "") or ""))
         print(f"  [recovered]     {label}:\n      {text}\n")
         item.discard()
         recovered += 1

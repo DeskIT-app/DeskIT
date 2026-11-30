@@ -3582,6 +3582,513 @@ def test_an_empty_last_pass_ends_the_decode_instead_of_crawling():
         assert built and built == src.count("configure(LocalWhisperTranscriber("), name
 
 
+def _ending_clip(speech_s: float, quiet_s: float, level: float = 0.05):
+    """A synthetic dictation: `speech_s` of noise at `level` (where speech
+    would be), then `quiet_s` of the near-digital silence the 2026-11-29
+    recording ended in (peaks of 0.0001). -> (wav bytes, chunk peaks)."""
+    from transcribers import local_whisper as lw
+    rng = np.random.default_rng(7)
+    loud = (rng.uniform(-level, level, int(speech_s * 16000)) * 32767)
+    hush = (rng.uniform(-0.0001, 0.0001, int(quiet_s * 16000)) * 32767)
+    pcm = np.concatenate([loud, hush]).astype(np.int16)
+    return (frames_to_wav([pcm], 16000),
+            lw.chunk_peaks(pcm.astype(np.float32) / 32768.0))
+
+
+def test_an_invented_ending_on_the_quiet_is_dropped_and_a_said_one_stays():
+    """2026-11-29 21:13, a fresh 1.0.8 install, the public model, no learned
+    words: a latched dictation of 3.6 s of speech and 3.9 s of near-digital
+    silence came out with "תודה רבה." at the end, never said. The sidecar's
+    words: the two stamped 3.82-3.86 s at p 0.35 and 3.86-3.88 s at p 0.90,
+    over the silence. faster-whisper's own guard needs silence BEFORE such
+    words too, and they were glued 0.22 s after the last real one.
+    invented_ending holds the end of a recording to the rest of the
+    evidence, all at once — squeezed by the aligner, anomalous by
+    faster-whisper's own score, over quiet audio, real words before it —
+    and never to the words: said aloud, the same "תודה רבה" stays."""
+    from transcribers import local_whisper as lw
+
+    said = [("שלח", 0.18, 0.74, 0.82), ("לי", 0.74, 0.84, 1.0),
+            ("קישור", 0.84, 1.26, 0.986), ("אני", 1.26, 1.5, 0.639),
+            ("אשחק", 1.5, 2.14, 0.995), ("לעוד", 3.06, 3.24, 0.989),
+            ("מישהו", 3.24, 3.6, 0.998)]
+    invented = [("‫תודה", 3.82, 3.86, 0.346), ("רבה.", 3.86, 3.88, 0.895)]
+    _wav, peaks = _ending_clip(3.62, 3.93)
+    assert len(peaks) == 755, len(peaks)
+    # the recording's own numbers: dropped, both words, nothing else
+    assert lw.invented_ending(said + invented, peaks) == 2
+    # the same ending stamped flush on the last word (the CPU's float32
+    # decode of the same recording put it at 3.60-3.68 s): still on quiet
+    # by the median, still dropped
+    flush = [("תודה", 3.6, 3.6, 0.462), ("רבה.", 3.6, 3.68, 0.881)]
+    assert lw.invented_ending(said + flush, peaks) == 2
+    # SAID: the same words, long and confident, over sound — kept
+    _wav, longer = _ending_clip(4.5, 3.0)
+    spoken = [("תודה", 3.7, 4.05, 0.97), ("רבה.", 4.05, 4.4, 0.95)]
+    assert lw.invented_ending(said + spoken, longer) == 0
+    # squeezed by the aligner but over SOUND: a real word, kept
+    assert lw.invented_ending(said + invented, longer) == 0
+    # one squeezed word that faster-whisper itself would not call
+    # anomalous (80 ms, sure of it: the shortest real last word in 65 of
+    # his dictations), kept
+    assert lw.invented_ending(said + [("זה.", 3.62, 3.70, 1.0)], peaks) == 0
+    # a long last word ends the run before it starts
+    assert lw.invented_ending(said + invented + [("עכשיו", 3.9, 4.3, 0.99)],
+                              peaks) == 0
+    # nothing real before it: a dictation is never emptied by this
+    assert lw.invented_ending(invented, peaks) == 0
+    assert lw.invented_ending([("-", 3.0, 3.1, 0.5)] + invented, peaks) == 0
+    # a lone mark after the ending goes with it
+    assert lw.invented_ending(said + invented + [(".", 3.88, 3.88, 0.4)],
+                              peaks) == 3
+    # the long segment faster-whisper's OWN test calls anomalous (its
+    # first eight scores add up past 3), which was all real speech in one
+    # of his dictations: the last word is long, so nothing is touched
+    mixed = [("הנה", 7.64, 8.02, 0.996), ("היא", 8.02, 8.04, 0.996),
+             ("מכובדת", 8.04, 8.38, 0.995), ("עכשיו", 8.38, 8.54, 0.999),
+             ("ל", 8.54, 8.64, 0.953), ("-", 8.64, 8.82, 0.352),
+             ("last", 8.82, 8.86, 0.155), ("shift", 8.86, 9.06, 0.78),
+             ("studio.", 9.06, 9.3, 0.982)]
+    assert lw.invented_ending(mixed, [0.0] * 1000) == 0
+    # the audio is asked for only once the words already look invented
+    asked = []
+    assert lw.invented_ending(said, lambda: asked.append(1) or peaks) == 0
+    assert asked == [], "a dictation that ends in speech reads no audio"
+    assert lw.invented_ending(said + invented,
+                              lambda: asked.append(1) or peaks) == 2
+    assert asked == [1]
+    # nothing to go by: nothing dropped
+    assert lw.invented_ending([], peaks) == 0
+    assert lw.invented_ending(said + invented, []) == 0
+
+
+def test_a_doubted_last_segment_over_the_quiet_is_dropped_too():
+    """The second shape, measured on the card the same night: the public
+    model wrote the same ending on his recordings followed by quiet with
+    its second word 160 ms long ("רבה." at 9.78-9.94 s), not squeezed, but
+    as a last segment of its own at avg_logprob -0.79 — under the -0.7 a
+    whole window is held to. Real short last segments measured -0.28 at
+    worst. Still over quiet only, still after real words, never long."""
+    from transcribers import local_whisper as lw
+
+    said = [("אני", 8.6, 8.76, 0.99), ("אנסה", 8.76, 8.98, 0.991),
+            ("את", 8.98, 9.1, 0.99), ("זה", 9.1, 9.3, 0.99),
+            ("בלייב.", 9.34, 9.74, 0.997)]
+    ending = [("תודה", 9.74, 9.78, 0.512), ("רבה.", 9.78, 9.94, 0.855)]
+    _wav, peaks = _ending_clip(9.76, 3.9)
+    two = [(-0.135, len(said)), (-0.793, len(ending))]
+    # not squeezed enough for the first shape...
+    assert lw.invented_ending(said + ending, peaks) == 0
+    # ...a doubted last segment of its own: dropped
+    assert lw.invented_ending(said + ending, peaks, two) == 2
+    # a segment with no words between them changes nothing
+    assert lw.invented_ending(said + ending, peaks,
+                              [two[0], (0.0, 0), two[1]]) == 2
+    # the decoder sure of it (a real "לא יודע." at -0.21): kept
+    assert lw.invented_ending(said + ending, peaks,
+                              [two[0], (-0.211, 2)]) == 0
+    # at the bar exactly: kept
+    assert lw.invented_ending(said + ending, peaks,
+                              [two[0], (lw.DOUBTED_LOGPROB, 2)]) == 0
+    # over sound: kept
+    _wav, loud = _ending_clip(10.5, 3.0)
+    assert lw.invented_ending(said + ending, loud, two) == 0
+    # one segment only: there is nothing it shared a window with
+    assert lw.invented_ending(said + ending, peaks,
+                              [(-0.9, len(said) + 2)]) == 0
+    # longer than DOUBTED_WORDS, or than DOUBTED_S: kept
+    four = [("א", 9.74, 9.86, 0.5), ("ב", 9.86, 9.98, 0.5),
+            ("ג", 9.98, 10.1, 0.5), ("ד", 10.1, 10.22, 0.5)]
+    assert lw.invented_ending(said + four, peaks,
+                              [(-0.1, len(said)), (-0.9, 4)]) == 0
+    slow = [("תודה", 9.76, 10.4, 0.5), ("רבה", 10.4, 10.9, 0.5)]
+    assert lw.invented_ending(said + slow, peaks,
+                              [(-0.1, len(said)), (-0.9, 2)]) == 0
+    # counts that do not add up to the words: nothing is guessed
+    assert lw.invented_ending(said + ending, peaks, [(-0.1, 3), (-0.9, 2)]) == 0
+    # no score at all (a decoder that gives none): the second shape is off
+    assert lw.invented_ending(said + ending, peaks,
+                              [(None, len(said)), (None, 2)]) == 0
+
+    # and through the decode: segments carry avg_logprob
+    class Word:
+        def __init__(self, word, start, end, p):
+            self.word, self.start, self.end, self.probability = (
+                word, start, end, p)
+
+    class Seg:
+        def __init__(self, text, words, lp):
+            self.text, self.words, self.avg_logprob = text, words, lp
+
+    segs = [Seg(" אני אנסה את זה בלייב.",
+                [Word(" " + w, s, e, p) for w, s, e, p in said], -0.135),
+            Seg(" תודה רבה.", [Word(" " + w, s, e, p) for w, s, e, p in ending],
+                -0.793)]
+
+    class FakeModel:
+        def transcribe(self, audio, **kw):
+            return list(segs), None
+
+    t = lw.LocalWhisperTranscriber.__new__(lw.LocalWhisperTranscriber)
+    t._model, t._english = FakeModel(), None
+    t._language, t._english_threshold = "he", 0.8
+    t._cleanup, t._fillers = False, ()
+    t._initial_prompt = None
+    t._guards, t._boilerplate = {}, ()
+    t._hotwords = None
+    wav, _ = _ending_clip(9.76, 3.9)
+    assert t.transcribe(wav, language="he") == "אני אנסה את זה בלייב."
+    assert t.decode_window(wav, 8.0, None).text == "אני אנסה את זה בלייב."
+    assert t.study_decode(wav) == "אני אנסה את זה בלייב."
+    assert [w[0] for w in t.last_words][-1] == "רבה.", \
+        "the sidecar keeps the decoder's words"
+
+
+def test_a_softly_said_ending_stays_however_loud_the_rest_was():
+    """The quiet bar is absolute (rolling.FLOOR, 0.003), not only the 8%
+    of the clip's own loud level: with speech at 0.2 that relative bar is
+    0.016, and a real ending said softly at 0.012 sat under it — its own
+    segment at -0.75, or one whispered 90 ms word at p 0.12, was dropped
+    (the review of PR #68, on synthetic audio). Over the card's 2,318
+    decodes the median under every ending it dropped was 0.0029 at most;
+    the 21:13 one sat on 0.0000-0.0001."""
+    from transcribers import local_whisper as lw
+    import rolling
+
+    rng = np.random.default_rng(3)
+    audio = np.concatenate([rng.uniform(-lvl, lvl, int(s * 16000))
+                            for s, lvl in ((9.4, 0.2), (0.6, 0.0005),
+                                           (0.6, 0.012), (3.0, 0.0005))])
+    peaks = lw.chunk_peaks(audio.astype(np.float32))
+    assert rolling.quiet_threshold(peaks) > 0.012, \
+        "the relative bar alone would call the soft ending quiet"
+    assert lw.quiet_bar(peaks) == rolling.FLOOR
+    said = [(f"מילה{i}", 0.5 * i, 0.5 * i + 0.4, 0.97) for i in range(18)]
+    soft = [("כן", 10.0, 10.3, 0.6), ("נכון.", 10.3, 10.6, 0.55)]
+    assert lw.invented_ending(said + soft, peaks,
+                              [(-0.2, len(said)), (-0.75, 2)]) == 0
+    assert lw.invented_ending(said + [("כן", 10.0, 10.09, 0.12)], peaks) == 0
+    assert lw.invented_ending(said + [("כן", 10.0, 10.06, 0.6)], peaks) == 0
+    # the same words stamped where the room is (0.0005): an invention
+    assert lw.invented_ending(said + [("כן", 11.3, 11.36, 0.6)], peaks) == 1
+    assert lw.invented_ending(said + [("כן", 11.3, 11.6, 0.6),
+                                      ("נכון.", 11.6, 11.9, 0.55)], peaks,
+                              [(-0.2, len(said)), (-0.75, 2)]) == 2
+
+
+def test_a_cut_the_whole_text_checks_would_eat_is_not_made():
+    """A said "תודה רבה" with one invented word after it must not paste
+    NOTHING: without the word, the text is a stock phrase for silence,
+    which _settle empties. The cut is made only when the checks after it
+    leave the cut text alone, or would have taken the uncut one too.
+    And the guard runs on Hebrew decodes only, what it was measured on:
+    an English decode and the general model's witness are left as they
+    heard."""
+    from transcribers import local_whisper as lw
+
+    class Word:
+        def __init__(self, word, start, end, p):
+            self.word, self.start, self.end, self.probability = (
+                word, start, end, p)
+
+    class Seg:
+        def __init__(self, text, words):
+            self.text, self.words = text, words
+
+    said = [Word(" תודה", 0.4, 0.8, 0.97), Word(" רבה", 0.8, 1.2, 0.95)]
+    extra = [Word(" לכם.", 1.42, 1.44, 0.3)]
+
+    class FakeModel:
+        segs: list = []
+
+        def transcribe(self, audio, **kw):
+            return list(self.segs), None
+
+    t = lw.LocalWhisperTranscriber.__new__(lw.LocalWhisperTranscriber)
+    t._model, t._english = FakeModel(), None
+    t._language, t._english_threshold = "he", 0.8
+    t._cleanup, t._fillers = False, ()
+    t._initial_prompt = None
+    t._guards, t._boilerplate = {}, ()
+    t._hotwords = None
+    wav, peaks = _ending_clip(1.3, 2.5)
+    words = [(w.word.strip(), w.start, w.end, w.probability)
+             for w in said + extra]
+    assert lw.invented_ending(words, peaks) == 1, "the word alone is one"
+    t._model.segs = [Seg(" תודה רבה לכם.", said + extra)]
+    assert t.transcribe(wav, language="he") == "תודה רבה לכם."
+    assert t.last_dropped == ""
+    assert t.decode_window(wav, 0.0, None).text == "תודה רבה לכם."
+    # the same word after a sentence that is not a stock phrase: cut
+    more = [Word(" שלח", 0.0, 0.4, 0.97)] + said + extra
+    t._model.segs = [Seg(" שלח תודה רבה לכם.", more)]
+    assert t.transcribe(wav, language="he") == "שלח תודה רבה"
+    assert t.last_dropped == "לכם."
+    # outcomes, not flags (the second review): a said "תודה", then an
+    # invented "חברי הכנסת." over the quiet, with the boilerplate on. The
+    # boilerplate strip leaves "תודה" of the whole text; the cut would
+    # leave "תודה" alone, which the silence check then empties. So the
+    # cut is not made, and what is pasted is what the guard off pastes
+    import cleanup as cleanup_mod
+    t._boilerplate = cleanup_mod.PARLIAMENTARY_BOILERPLATE
+    knesset = [Word(" תודה", 0.4, 0.9, 0.97), Word(" חברי", 1.42, 1.44, 0.4),
+               Word(" הכנסת.", 1.44, 1.46, 0.5)]
+    t._model.segs = [Seg(" תודה חברי הכנסת.", knesset)]
+    assert t._left_by_checks("תודה חברי הכנסת.") == "תודה"
+    assert t._left_by_checks("תודה") == ""
+    assert t.transcribe(wav, language="he") == "תודה"
+    assert t.last_dropped == "", "the boilerplate took it, not the guard"
+    t.drop_invented_ending = False
+    assert t.transcribe(wav, language="he") == "תודה"
+    t.drop_invented_ending = True
+    # and nothing is lost when neither text would survive the checks
+    assert t._left_by_checks("תודה רבה.") == ""
+    t._boilerplate = ()
+    t._model.segs = [Seg(" שלח תודה רבה לכם.", more)]
+    # English: not what it was measured on, left alone
+    assert t.transcribe(wav, language="en") == "שלח תודה רבה לכם."
+    assert t.last_dropped == ""
+    # the general model's witness: left as it heard, even in Hebrew
+    t._english = FakeModel()
+    t._english.segs = t._model.segs
+    t._pick_language = lambda audio: "he"
+    assert t.study_decode(wav, general=True) == "שלח תודה רבה לכם."
+    assert t.study_decode(wav) == "שלח תודה רבה"
+
+
+def test_the_rolling_tail_loses_its_invented_ending_and_says_which():
+    """transcribe_with_head with a real head window: the windows decoded
+    while the key was held are kept as they were, the tail after them is
+    decoded with its lead, the ending invented over the quiet at the very
+    end leaves the joined text, the words keep it on the recording's
+    clock, and last_dropped names it for transcripts.log."""
+    import rolling
+    from transcribers import local_whisper as lw
+
+    class Word:
+        def __init__(self, word, start, end, p=0.97):
+            self.word, self.start, self.end, self.probability = (
+                word, start, end, p)
+
+    class Seg:
+        def __init__(self, words):
+            self.words = words
+            self.text = "".join(w.word for w in words).strip()
+
+    decoded = []
+
+    class Model:
+        def transcribe(self, audio, **kw):
+            decoded.append(round(len(audio) / 16000, 2))
+            # the tail from 5 s (LEAD_S before the 6 s mark): a lead word,
+            # two real ones, then an ending stamped at 8.40-8.46 s of the
+            # recording, where it is quiet from 8 s on
+            return iter([Seg([Word(" ז", 0.2, 0.8), Word(" ח", 1.2, 1.8),
+                              Word(" ט", 1.9, 2.6)]),
+                         Seg([Word(" ‫תודה", 3.4, 3.44, 0.35),
+                              Word(" רבה.", 3.44, 3.46, 0.9)])]), None
+
+    t = lw.LocalWhisperTranscriber.__new__(lw.LocalWhisperTranscriber)
+    t._model, t._english, t._language = Model(), None, "he"
+    t._initial_prompt, t._hotwords = None, None
+    t._guards = {"word_timestamps": True}
+    t._boilerplate, t._cleanup, t._fillers = (), False, ()
+    wav, _ = _ending_clip(8.0, 1.0)
+    head = rolling.Head([rolling.Window(0.0, 6.0, "א ב ג",
+                                        [("א", 0.2, 0.8, 0.97)], [], None)],
+                        6.0)
+    text = t.transcribe_with_head(wav, head)
+    assert decoded == [4.0], decoded
+    assert text == "א ב ג ח ט", ascii(text)
+    assert t.last_dropped == "תודה רבה."
+    assert t.last_words[-1] == ("רבה.", 8.44, 8.46, 0.9), t.last_words[-1]
+    assert [w.dropped for w in t.last_windows] == ["", "תודה רבה."]
+    t.drop_invented_ending = False
+    assert t.transcribe_with_head(wav, head).endswith("תודה רבה.")
+    assert t.last_dropped == ""
+    t.drop_invented_ending = True
+
+    # a run that reaches back into the lead: the lead's word stays the
+    # window before's, so the DROPPED line names only what THIS window's
+    # text lost (the second review)
+    class IntoTheLead:
+        def transcribe(self, audio, **kw):
+            return iter([Seg([Word(" א", 0.2, 0.8),
+                              Word(" ב", 0.95, 0.99, 0.4),
+                              Word(" ‫תודה", 1.1, 1.14, 0.35),
+                              Word(" רבה.", 1.14, 1.16, 0.9)])]), None
+
+    t._model = IntoTheLead()
+    short, _ = _ending_clip(0.9, 2.0)
+    window = t.decode_window(short, 1.0, None)
+    # the whole of this window's text was the ending: cut to nothing, which
+    # loses nothing real (the real words are before it, in the lead)
+    assert window.text == "" and window.dropped == "תודה רבה.", \
+        (window.text, window.dropped)
+    assert [w[0] for w in window.words] == ["‫תודה", "רבה."]
+
+
+def test_a_dropped_ending_is_written_to_transcripts_log_under_its_ok_line():
+    """The words an invented ending took go where words may (D8:
+    transcripts.log, never app.log), because the recent\\ ring keeps only
+    50 sidecars: a DROPPED line right under the dictation's OK line, on the
+    desk's and the phone's, from what the backend that ran says
+    (last_dropped, carried on the Decoded like its words)."""
+    import logging
+    import main as main_mod
+
+    seen: list[str] = []
+
+    class Catch(logging.Handler):
+        def emit(self, record):
+            seen.append(record.getMessage())
+
+    tl = logging.getLogger("transcripts")
+    catch, level = Catch(), tl.level
+    tl.addHandler(catch)
+    tl.setLevel(logging.INFO)
+    try:
+        main_mod._note_dropped(main_mod.Decoded("שלח לי", "local",
+                                                dropped="תודה רבה."))
+        main_mod._note_dropped(main_mod.Decoded("שלח לי", "local"))
+        main_mod._note_dropped(("a bare", "pair"))
+        main_mod._note_dropped(None)
+    finally:
+        tl.removeHandler(catch)
+        tl.setLevel(level)
+    assert seen == ["DROPPED | invented ending | תודה רבה."], seen
+
+    class Backend:
+        name = "local"
+        last_words, last_windows, last_warning, last_timing = [], [], None, {}
+        last_dropped = "תודה רבה."
+
+        def transcribe(self, wav, language=None):
+            return "שלח לי"
+
+    app = main_mod.App.__new__(main_mod.App)
+    app._model_lock = threading.Lock()
+    app.transcriber = Backend()
+    assert app._transcribe(RIFF, "he").dropped == "תודה רבה."
+    src = Path(main_mod.__file__).read_text("utf-8")
+    for ok in ('transcript_log.info("OK | %.1fs | %s | %.1fs latency | %s",',
+               'transcript_log.info("OK | PHONE | %s | %.1fs latency | %s",',
+               'transcript_log.info("DRAINED | %.1fs | %s | %s", item.seconds,'):
+        at = src.index(ok)
+        assert 0 < src.index("_note_dropped(", at) - at < 300, ok
+    # the desk's OK line names the pieces' too, and --drain reads the
+    # backend's own, the recording being deleted right after
+    desk = src.index('transcript_log.info("OK | %.1fs | %s | %.1fs latency | %s",')
+    assert src.index("_note_dropped(decoded if decoded is not None else "
+                     "pieced)", desk) - desk < 300
+    drained = src.index('transcript_log.info("DRAINED |')
+    assert src.index('_note_dropped(str(getattr(transcriber, "last_dropped"',
+                     drained) - drained < 400
+
+    # a recording the ask card cut into pieces: every piece ends where its
+    # recording does, so what each one dropped is gathered for the line
+    class Interrupted:
+        _question_texts = ["ארבע."]
+
+        def _transcribe(self, wav, language=None):
+            return {b"a": main_mod.Decoded("אחת", "local",
+                                           dropped="תודה רבה."),
+                    b"b": main_mod.Decoded("חמש", "local"),
+                    b"c": ("שש", "local")}[wav]
+
+    got = main_mod.App._transcribe_pieces(
+        Interrupted(), [(False, b"a"), (True, b"q"), (False, b"b"),
+                        (False, b"c")], None)
+    text, backend = got
+    assert text == "אחת ארבע. חמש שש" and backend == "local", got
+    assert got.dropped == "תודה רבה."
+    seen.clear()
+    tl.addHandler(catch)
+    tl.setLevel(logging.INFO)
+    try:
+        main_mod._note_dropped(got)
+        main_mod._note_dropped("בבקשה.")
+        main_mod._note_dropped("")
+    finally:
+        tl.removeHandler(catch)
+        tl.setLevel(level)
+    assert seen == ["DROPPED | invented ending | תודה רבה.",
+                    "DROPPED | invented ending | בבקשה."], seen
+
+
+def test_the_invented_ending_leaves_the_text_and_never_the_words():
+    """Where invented_ending is asked, and what it changes: the TEXT of a
+    decode that reaches the end of its recording — a whole one, the
+    rolling tail, the second reading's decodes — and never the words the
+    sidecar keeps (the decoder's own output is never filtered), never a
+    window in the middle of a recording, never with [local]
+    drop_invented_ending off. One segment or two, the words that are left
+    keep the decoder's own text."""
+    from transcribers import local_whisper as lw
+    import transcribers
+
+    class Word:
+        def __init__(self, word, start, end, p):
+            self.word, self.start, self.end, self.probability = (
+                word, start, end, p)
+
+    class Seg:
+        def __init__(self, text, words):
+            self.text, self.words = text, words
+
+    real = [Word(" שלח", 0.18, 0.74, 0.82), Word(" לי", 0.74, 0.84, 1.0),
+            Word(" קישור,", 0.84, 1.26, 0.986)]
+    tail = [Word(" ‫תודה", 1.4, 1.44, 0.346), Word(" רבה.", 1.44, 1.46, 0.895)]
+    apart = [Seg(" שלח לי קישור,", real), Seg(" ‫תודה רבה.", tail)]
+    glued = [Seg(" שלח לי קישור, ‫תודה רבה.", real + tail)]
+    wav, _peaks = _ending_clip(1.3, 2.5)
+
+    class FakeModel:
+        segs: list = []
+
+        def transcribe(self, audio, **kw):
+            return list(self.segs), None
+
+    t = lw.LocalWhisperTranscriber.__new__(lw.LocalWhisperTranscriber)
+    t._model, t._english = FakeModel(), None
+    t._language, t._english_threshold = "he", 0.8
+    t._cleanup, t._fillers = False, ()
+    t._initial_prompt = None
+    t._guards, t._boilerplate = {}, ()
+    t._hotwords = None
+    assert lw.LocalWhisperTranscriber.drop_invented_ending is True
+    for segs in (apart, glued):
+        t._model.segs = segs
+        assert t.transcribe(wav, language="he") == "שלח לי קישור,"
+        assert [w[0] for w in t.last_words][-2:] == ["‫תודה", "רבה."], \
+            "the sidecar's words are the decoder's own, the ending included"
+        # the rolling tail (keep_s None) is the end of the recording...
+        assert t.decode_window(wav, 0.5, None).text == "לי קישור,"
+        assert t.decode_window(wav, 0.0, None).text == "שלח לי קישור,"
+        # ...a window in the middle of one is not
+        assert "רבה" in t.decode_window(wav, 0.5, 2.0).text
+        # the second reading's decodes get the live path's check
+        assert t.study_decode(wav) == "שלח לי קישור,"
+    # said over sound, the same words stay
+    loud, _ = _ending_clip(3.0, 1.0)
+    t._model.segs = apart
+    assert t.transcribe(loud, language="he").endswith("תודה רבה."), \
+        "squeezed words over speech are words"
+    # the switch: on in defaults.toml, handed over by configure, and off
+    # means the text exactly as the decoder wrote it
+    assert config_mod.LocalConfig().drop_invented_ending is True
+    assert config_mod.defaults_flat()["local.drop_invented_ending"] is True
+    for value in (False, True):
+        parsed = config_mod.build({"local": {"drop_invented_ending": value}})
+        assert parsed.local.drop_invented_ending is value, value
+        cfg = dataclasses.replace(config_mod.Config(), backend="local",
+                                  local=parsed.local)
+        assert transcribers.configure(t, cfg).drop_invented_ending is value
+    t.drop_invented_ending = False
+    assert t.transcribe(wav, language="he") == "שלח לי קישור, תודה רבה."
+    assert "רבה" in t.decode_window(wav, 0.0, None).text
+
+
 def test_www_survives_what_a_decoder_loop_does_not() -> None:
     """The reason Latin was excluded from the run collapser in the first
     place. Six is the threshold that keeps a dictated URL and drops a
