@@ -190,7 +190,10 @@ def apply_changes(text: str, changes: list[dict]) -> str:
                    + tail).rstrip(" ,;:-–—")
         else:
             out = out[:s] + str(change.get("after", "")) + out[e:]
-    return re.sub(r"\s+([,.!?:;\u2026])", r"\1", out).strip()
+    # closed before every mark but a trailing-off that runs straight into
+    # a word ("…ואז"), as cleanup.tidy_spacing leaves it
+    return re.sub(r"\s+(?![.\u2026]*\u2026[.\u2026]*[\w֐-׿])"
+                  r"([,.!?:;\u2026])", r"\1", out).strip()
 
 
 def is_rtl(text: str) -> bool:

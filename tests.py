@@ -2908,11 +2908,14 @@ def test_a_trailing_off_is_pasted_as_an_ellipsis() -> None:
     writes "..." glued to the word, and tidy_spacing squeezed every run of
     marks to its last one: a lone prefix letter was pasted as a stump
     ("ש. בואו"), in 10 of the owner's last 50 dictations, 17 places, on
-    2026-11-30. On his word a run of three or more dots is pasted as one
-    "…" and the letter stays; every other run is tidied as it was. The
-    sentences are invented, in the shapes measured; then the stages after
-    the cleanup must read "…" exactly the way they read "."."""
+    2026-11-30. On his word three or more dots the DECODER wrote side by
+    side are pasted as one "…" and the letter stays; a filler takes its own
+    dots with it, so they never outvote the mark before it; a text with no
+    word left is nothing, never a lone "…"; every other run is tidied as it
+    was. The sentences are invented, in the shapes measured; then the
+    stages after the cleanup must read "…" exactly the way they read "."."""
     import cleanup
+    import lookup as lookup_mod
     import polish
     import punctuate
     import review as review_mod
@@ -2930,38 +2933,70 @@ def test_a_trailing_off_is_pasted_as_an_ellipsis() -> None:
         "זה ה... הקוד ש... עובד": f"זה ה{E} הקוד ש{E} עובד",
         "I was thinking... maybe later": f"I was thinking{E} maybe later",
         "ואז הוא אמר...": f"ואז הוא אמר{E}",
-        # four dots, spaced dots, the decoder's own "…", a space before it
+        # four dots, a space before them, the decoder's own "…"
         "רגע.... ואז": f"רגע{E} ואז",
-        "רגע . . . ואז": f"רגע{E} ואז",
+        "רגע ... ואז": f"רגע{E} ואז",
         f"רגע {E} ואז": f"רגע{E} ואז",
         f"רגע{E}. ואז": f"רגע{E} ואז",
-        # a dropped filler's comma never outvotes it; a ? or ! after it does
+        # a filler between two trailing-offs goes with its own dots, and
+        # one before a comma takes the comma
+        "ש... אה... בואו": f"ש{E} בואו",
         "ש... אה, בואו": f"ש{E} בואו",
-        "באמת?... לא": f"באמת{E} לא",
+        # a ? or ! in the same run wins wherever it stands
+        "באמת?... לא": "באמת? לא",
         "באמת...? לא": "באמת? לא",
         "באמת...! לא": "באמת! לא",
+        # a trailing-off that runs straight into the next word keeps the
+        # space before it: two trailing-offs, not one glued word
+        f"רגע{E} {E}ואז הלכנו": f"רגע{E} {E}ואז הלכנו",
+        f"רגע {E}ואז הלכנו": f"רגע {E}ואז הלכנו",
+    }
+    fillers = {
+        # a filler's own dots never outvote the mark before it (main lost
+        # the ? and the !, and the branch's first version made a finished
+        # sentence trail off); dots that meet only once two fillers are
+        # gone are a full stop, as they were
+        "שלום. אה... מה": "שלום. מה",
+        "מה? אה... באמת": "מה? באמת",
+        "זה עובד! אה... אז": "זה עובד! אז",
+        "שלום. אה. אה. מה": "שלום. מה",
+        # the price, said: a hesitation with no mark before it leaves none
+        "שלום אה... מה": "שלום מה",
+        "אה... אני רוצה": "אני רוצה",
     }
     same = {
         # everything else as it always was: a full stop, two dots (what a
-        # dropped filler leaves), the last of a mixed run, a closed space
+        # dropped filler leaves), spaced dots, the last of a mixed run, a
+        # closed space
         "סוף המשפט.": "סוף המשפט.",
         "שלום.. מה": "שלום. מה",
         "שלום. אה. מה": "שלום. מה",
+        "רגע . . . ואז": "רגע. ואז",
         "כן,. לא": "כן. לא",
         "כן., לא": "כן, לא",
         "שלום . מה": "שלום. מה",
         "מה?! באמת": "מה! באמת",
         "בשעה 3.30 בדיוק": "בשעה 3.30 בדיוק",
         "תודה,": "תודה",
+        "אה": "אה",
     }
-    for raw, want in {**kept, **same}.items():
+    nothing = {
+        # no word left is no speech: "" clears the "..." marker at the
+        # cursor (main._handle), where a lone "…" would look just like it;
+        # a text whose every word is a filler still keeps them, tidied
+        "...": "", E: "", ". . .": "", ".": "", "?!": "",
+        "אה...": f"אה{E}",
+    }
+    table = {**kept, **fillers, **same, **nothing}
+    for raw, want in table.items():
         assert cleanup.clean(raw) == want, (raw, cleanup.clean(raw))
+    assert cleanup.strip_fillers(f"שלום. אה{E} מה").split() == ["שלום.", "מה"]
 
     # the real transcriber's way out is the same cleanup
     backend = LocalWhisperTranscriber.__new__(LocalWhisperTranscriber)
     backend._fillers, backend._cleanup = cleanup.DEFAULT_FILLERS, True
     backend._boilerplate = ()
-    for raw, want in {**kept, **same}.items():
+    for raw, want in table.items():
         assert backend.clean_text(raw) == want, raw
     # the rolling join: a window cut right after a trailing-off, cleaned
     # on its own (main.App._polish_window) and joined with a space, reads
@@ -2999,6 +3034,15 @@ def test_a_trailing_off_is_pasted_as_an_ellipsis() -> None:
         assert review_mod.apply_changes(ended, [drop]) == \
             f"שלחתי את זה{mark}", (mark, review_mod.apply_changes(ended,
                                                                   [drop]))
+    # ...and leaves the space before a trailing-off that leads into a word
+    lead = f"רגע{E} {E}ואז הלכנו"
+    swap = {"before": "הלכנו", "after": "חזרנו", "kind": "replace",
+            "span": [2, 3], "why": "x"}
+    assert review_mod.apply_changes(lead, [swap]) == f"רגע{E} {E}ואז חזרנו"
+    # the lookup key: a word lifted out of a trailing-off is still a word,
+    # and a trailing-off inside a selection is sentence punctuation
+    assert lookup_mod.is_word_lookup(f"deploy{E}") is True
+    assert lookup_mod.is_word_lookup(f"race{E} condition") is False
 
 
 class _StubDetector:
