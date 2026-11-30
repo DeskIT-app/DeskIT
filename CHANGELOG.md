@@ -14,9 +14,17 @@ owner speaking ("on my first update", "I asked"), never "the owner" or
 
 ## 1.0.9
 
-DeskIT is the name in front. Windows' list of installed apps, the About line in Settings and the winget package now say DeskIT, and security reports go to DeskIT's support address, deskit-support@googlegroups.com. My own name stays only where the law wants a person: in the licence and the small print of the privacy policy and the terms.
+DeskIT is the name in front. Windows' list of installed apps and the About line in Settings now say DeskIT, and security reports go to DeskIT's support address, deskit-support@googlegroups.com. My own name stays only where the law wants a person: in the licence and the small print of the privacy policy and the terms.
 
 The name I type when I create an account is the name that is kept. Setup used to let me change the name while Google's sign-in page was open, and then quietly kept the first one. Now the name is held from the moment I press Continue with Google. If I close Google's page and come back, "Closed Google's page? Start again" under the button gives the name back to me, and the button works again without waiting three minutes. The same link is on "I have an account".
+
+DeskIT no longer adds a thank-you I never said. When I stopped talking and the recording ran on in silence, the speech model sometimes ended my text with a Hebrew "thank you very much", the way a subtitle file ends. DeskIT now recognises words the model squeezed into a few milliseconds over silence at the very end, and leaves them out. A thank-you I really say, out loud, stays. Every word it leaves out is written to the transcripts.log file in DeskIT's data folder, so nothing disappears unseen.
+
+DeskIT spells its own name. On a new install, saying "DeskIT" used to come out in Hebrew letters until I taught it. Now every install writes DeskIT from the first dictation. If I want the Hebrew spelling instead, I correct it once and it stays the way I said it.
+
+When I trail off in the middle of a sentence, the text now shows three dots there, instead of a full stop that cut the sentence in two.
+
+Setup's first page now says exactly what leaves my PC: my voice stays on it unless I add it to a problem report; signing in sends my account details and the sync sends my settings; learned words, what I said and my cloud keys sync locked, for my devices only; anything else leaves only when I turn it on myself. The installer, the website and the guide say the same.
 
 ## 1.0.8
 
