@@ -10685,6 +10685,175 @@ def test_a_hebrew_meaning_waits_its_hits_whatever_was_heard() -> None:
     assert set(v.terms()) == {"Claude Code", "80 אלף"}, v.terms()
 
 
+def test_a_new_install_writes_the_products_name_as_deskit() -> None:
+    """The clean week on a fresh 1.0.8 (2026-11-29): no learned words, so
+    the decoder's "דסקיט" / "דסקית" was pasted as it came, 15 times in 8
+    recordings. The product's own pairs are in the code: they repair from
+    the first dictation, put nothing in the decoder's prompt, and are
+    never a row of the person's file — so they never reach the account."""
+    import tempfile
+    import sync as sync_mod
+    path = Path(tempfile.mkdtemp(prefix="vocab-")) / "vocab.json"
+    v = vocab_mod.Vocab(path)                       # a new install: no file
+    assert len(v) == 0 and v.corrections == []
+    for said, pasted in (
+            ("פתחתי את דסקיט", "פתחתי את DeskIT"),
+            ("זה עובד בדסקית.", "זה עובד ב-DeskIT."),
+            # a prefix letter takes a hyphen before Latin letters
+            ("תוסיף לדסקית ודסקיט", "תוסיף ל-DeskIT ו-DeskIT"),
+            ("שלחתי מדסקית", "שלחתי מ-DeskIT"),
+            # one that came with its hyphen keeps it
+            ("ב-דסקיט", "ב-DeskIT"),
+            ("וב-דסקית", "וב-DeskIT")):
+        out, applied = v.apply(said)
+        assert out == pasted, (said, out)
+        assert applied and all(a.endswith("-> DeskIT") for a in applied), applied
+    # real Hebrew words that look like it stay as they are
+    for said in ("הדסק של החדשות", "דיסקית", "דסק", "דסקיטים"):
+        assert v.apply(said) == (said, []), said
+    # ...and nothing in the decoder's prompt: the paste is where the fix is
+    assert v.terms() == [] and v.hotwords() == "", v.terms()
+    s = _tmp_vocab(seed_terms=("Massif",))
+    s.learn("xpogo", "Expo Go")
+    assert s.terms() == ["Massif", "Expo Go"], s.terms()
+    # nothing of it is the person's: not on disk, not in a sync row, not
+    # in the repair pass's glossary
+    assert not path.exists(), "reading the name wrote the person's file"
+    v.learn_by_hand("xpogo", "Expo Go")
+    saved = path.read_text("utf-8")
+    assert "DeskIT" not in saved and "דסקיט" not in saved, saved
+    rows = sync_mod.vocab_rows(v.corrections)
+    assert [r.get("heard") for r in rows] == ["xpogo"], rows
+    assert "DeskIT" not in [m for _h, m in v.glossary()], v.glossary()
+    assert vocab_mod.Vocab(path).corrections[0]["heard"] == "xpogo"
+
+
+def test_a_persons_own_pair_for_the_name_wins() -> None:
+    """The product's pair is a default, not a rule over the person. Their
+    own pair for the same heard form, meaning something else, turns that
+    one built-in pair off at its first correction (and repairs on its own
+    once it is ready); one that AGREES keeps it working before it is ready,
+    so correcting the name to the right answer never stops it."""
+    v = _tmp_vocab(built_in=vocab_mod.BUILT_IN, replace_after_hits=2)
+    v.learn("דסקיט", "דסק IT")
+    out, _ = v.apply("פתחתי את דסקיט ואת דסקית")
+    assert out == "פתחתי את דסקיט ואת DeskIT", out
+    v.learn("דסקיט", "דסק IT")
+    out, applied = v.apply("פתחתי את דסקיט ואת דסקית")
+    assert out == "פתחתי את דסק IT ואת DeskIT", out
+    assert sorted(applied) == ["דסקיט -> דסק IT", "דסקית -> DeskIT"], applied
+    agree = _tmp_vocab(built_in=vocab_mod.BUILT_IN, replace_after_hits=2)
+    agree.learn("דסקית", "DeskIT")                 # one hit: not ready alone
+    assert agree.apply("ב דסקית")[0] == "ב DeskIT"
+    assert agree.terms().count("DeskIT") == 1, agree.terms()
+    # machine evidence (study.py, hits 0) never turns it off
+    auto = _tmp_vocab(built_in=vocab_mod.BUILT_IN)
+    for n in range(3):
+        auto.learn_auto("דסקית", "דיסקית", source=f"rec-{n}", glossary_only=True)
+    assert auto.apply("דסקית")[0] == "DeskIT"
+    # forgetting the person's pair gives the built-in pair back
+    v.forget("דסקיט")
+    assert v.apply("דסקיט")[0] == "DeskIT"
+    # both heard forms the person's own: the built-in is live nowhere
+    both = _tmp_vocab(replace_after_hits=2)
+    both.learn("דסקיט", "דסק IT")
+    both.learn("דסקית", "דסק IT")
+    out, applied = both.apply("פתחתי את דסקיט ואת דסקית")
+    assert (out, applied) == ("פתחתי את דסקיט ואת דסקית", []), (out, applied)
+    assert "DeskIT" not in both.hotwords() + str(both.glossary())
+
+
+def test_correcting_the_pasted_name_back_keeps_the_word_as_it_was_heard() -> None:
+    """The way to say "leave דסקית as it is": correct the pasted "DeskIT"
+    back with the correction key. heard_by_decoder drops that pair, since
+    "DeskIT" is the app's own rewrite; it becomes a kept pair for the form
+    the decoder really wrote instead, which wins over the built-in pair
+    from the first correction, changes no text, is no hotword and no
+    glossary line, travels like any of the person's words, and Forget
+    takes it away again."""
+    import sync as sync_mod
+    v = _tmp_vocab(replace_after_hits=2)
+    raw = "פתחתי את דסקית היום"
+    shown = v.apply(raw)[0]
+    assert shown == "פתחתי את DeskIT היום", shown
+    assert v.learn_from_edit(shown, raw, heard_in=raw) == [("דסקית", "דסקית")]
+    assert v.apply(raw) == (raw, [])
+    assert v.apply("ראיתי דסקיט")[0] == "ראיתי DeskIT", "the other form is untouched"
+    assert v.hotwords() == "" and v.glossary() == [], (v.hotwords(), v.glossary())
+    assert [(r["heard"], r["meant"]) for r in sync_mod.vocab_rows(v.corrections)] == \
+        [("דסקית", "דסקית")]
+    v.forget("דסקית")
+    assert v.apply(raw)[0] == shown
+    # behind a prefix letter, as it is pasted
+    w = _tmp_vocab()
+    said = "שלחתי לדסקיט"
+    assert w.learn_from_edit(w.apply(said)[0], said, heard_in=said) == \
+        [("דסקיט", "דסקיט")]
+    assert w.apply(said) == (said, [])
+    # only where the decoder really wrote it
+    x = _tmp_vocab()
+    assert x.learn_from_edit("את DeskIT", "את דסקית", heard_in="את זה") == []
+    assert x.corrections == []
+
+
+def test_the_products_name_goes_off_with_the_vocabulary_switch() -> None:
+    """vocab.enabled false is "use no learned words", and the built-in
+    pairs are words: the repair pass leaves the name as the decoder wrote
+    it — on a dictation, a question to the ask card and a dictated problem
+    report alike: every vocab.apply in main.py stands under the switch —
+    and the prompt callable (the lambda in App.__init__) is empty."""
+    import dataclasses
+    import inspect
+    import shutil
+    import tempfile
+    import main as main_mod
+    tmp = Path(tempfile.mkdtemp(prefix="dictation-name-"))
+    try:
+        app = _worker_app(_Flaky(fail_times=0, text="x"), tmp)
+        assert app._improve("פתחתי את דסקיט", wait=False) == "פתחתי את DeskIT"
+        app.cfg = dataclasses.replace(
+            app.cfg, vocab=dataclasses.replace(app.cfg.vocab, enabled=False))
+        assert app._improve("פתחתי את דסקיט", wait=False) == "פתחתי את דסקיט"
+        src = inspect.getsource(main_mod.App.__init__)
+        assert "lambda: self.vocab.hotwords()" in src and \
+            "if self.cfg.vocab.enabled else \"\"" in src
+        assert app.vocab.hotwords() == ""
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    # Every repair in main.py asks the switch first: the dictation
+    # (_improve), the ask card's question and the dictated problem report.
+    # The last two called vocab.apply() bare until 2026-11-30.
+    import ast
+    tree = ast.parse((REPO / "main.py").read_text("utf-8"))
+    parents = {child: node for node in ast.walk(tree)
+               for child in ast.iter_child_nodes(node)}
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and ast.unparse(n.func) == "self.vocab.apply"]
+    assert len(calls) >= 3, len(calls)
+    for call in calls:
+        node, gated = call, False
+        while node in parents:
+            node = parents[node]
+            if isinstance(node, ast.If) and "self.cfg.vocab.enabled" in ast.unparse(node.test):
+                gated = True
+                break
+        assert gated, f"main.py:{call.lineno} repairs without asking vocab.enabled"
+
+
+def test_a_prefix_letter_before_a_learned_latin_word_takes_a_hyphen() -> None:
+    """Not only the product's name: any pair whose corrected form starts
+    in Latin letters or digits is glued to a bare prefix with a hyphen, the
+    way Hebrew writes it ("ל-GitHub"), and a Hebrew one as it always was."""
+    v = _tmp_vocab(replace_after_hits=1)
+    v.learn("גיטהאב", "GitHub")
+    v.learn("סירקה", "סריקה")
+    assert v.apply("דחפתי לגיטהאב")[0] == "דחפתי ל-GitHub"
+    assert v.apply("דחפתי ל-גיטהאב")[0] == "דחפתי ל-GitHub"
+    assert v.apply("דחפתי ל־גיטהאב")[0] == "דחפתי ל־GitHub"
+    assert v.apply("דחפתי גיטהאב")[0] == "דחפתי GitHub"
+    assert v.apply("העלה לסירקה")[0] == "העלה לסריקה"
+
+
 def test_a_corrupt_vocab_file_does_not_stop_dictation() -> None:
     """Accuracy is allowed to degrade; dictation is not allowed to stop."""
     import tempfile
@@ -11744,9 +11913,11 @@ def test_a_broken_vocabulary_does_not_break_transcription() -> None:
 
 def test_an_empty_vocabulary_sends_no_hotwords() -> None:
     """None, not "" — an empty string would still open a prompt block and
-    spend the sot_prev token for nothing."""
-    v = _tmp_vocab()
-    assert v.hotwords() == ""
+    spend the sot_prev token for nothing. A real new install, the
+    product's own pairs (vocab.BUILT_IN) included: they repair the paste
+    and put nothing in the prompt."""
+    v = _tmp_vocab(built_in=vocab_mod.BUILT_IN)
+    assert v.built_in and v.hotwords() == "", v.hotwords()
 
     from transcribers.local_whisper import LocalWhisperTranscriber
     t = LocalWhisperTranscriber.__new__(LocalWhisperTranscriber)
