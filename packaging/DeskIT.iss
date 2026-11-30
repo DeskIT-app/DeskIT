@@ -42,7 +42,10 @@ AppName=DeskIT
 AppVersion={#Version}
 VersionInfoVersion={#VersionInfo}
 VersionInfoProductName=DeskIT
-VersionInfoProductVersion={#Version}
+; the binary fields must be numbers (1.0.9.1 for 1.0.9-beta.1: Inno refused
+; "1.0.9-beta.1" here on the first beta, 2026-11-30); the text field says it
+VersionInfoProductVersion={#VersionInfo}
+VersionInfoProductTextVersion={#Version}
 AppPublisher=DeskIT
 AppPublisherURL=https://github.com/DeskIT-app/DeskIT
 AppSupportURL=https://github.com/DeskIT-app/DeskIT
