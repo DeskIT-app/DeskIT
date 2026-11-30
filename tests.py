@@ -3824,6 +3824,27 @@ def test_a_cut_the_whole_text_checks_would_eat_is_not_made():
     t._model.segs = [Seg(" שלח תודה רבה לכם.", more)]
     assert t.transcribe(wav, language="he") == "שלח תודה רבה"
     assert t.last_dropped == "לכם."
+    # outcomes, not flags (the second review): a said "תודה", then an
+    # invented "חברי הכנסת." over the quiet, with the boilerplate on. The
+    # boilerplate strip leaves "תודה" of the whole text; the cut would
+    # leave "תודה" alone, which the silence check then empties. So the
+    # cut is not made, and what is pasted is what the guard off pastes
+    import cleanup as cleanup_mod
+    t._boilerplate = cleanup_mod.PARLIAMENTARY_BOILERPLATE
+    knesset = [Word(" תודה", 0.4, 0.9, 0.97), Word(" חברי", 1.42, 1.44, 0.4),
+               Word(" הכנסת.", 1.44, 1.46, 0.5)]
+    t._model.segs = [Seg(" תודה חברי הכנסת.", knesset)]
+    assert t._left_by_checks("תודה חברי הכנסת.") == "תודה"
+    assert t._left_by_checks("תודה") == ""
+    assert t.transcribe(wav, language="he") == "תודה"
+    assert t.last_dropped == "", "the boilerplate took it, not the guard"
+    t.drop_invented_ending = False
+    assert t.transcribe(wav, language="he") == "תודה"
+    t.drop_invented_ending = True
+    # and nothing is lost when neither text would survive the checks
+    assert t._left_by_checks("תודה רבה.") == ""
+    t._boilerplate = ()
+    t._model.segs = [Seg(" שלח תודה רבה לכם.", more)]
     # English: not what it was measured on, left alone
     assert t.transcribe(wav, language="en") == "שלח תודה רבה לכם."
     assert t.last_dropped == ""
@@ -3885,6 +3906,26 @@ def test_the_rolling_tail_loses_its_invented_ending_and_says_which():
     t.drop_invented_ending = False
     assert t.transcribe_with_head(wav, head).endswith("תודה רבה.")
     assert t.last_dropped == ""
+    t.drop_invented_ending = True
+
+    # a run that reaches back into the lead: the lead's word stays the
+    # window before's, so the DROPPED line names only what THIS window's
+    # text lost (the second review)
+    class IntoTheLead:
+        def transcribe(self, audio, **kw):
+            return iter([Seg([Word(" א", 0.2, 0.8),
+                              Word(" ב", 0.95, 0.99, 0.4),
+                              Word(" ‫תודה", 1.1, 1.14, 0.35),
+                              Word(" רבה.", 1.14, 1.16, 0.9)])]), None
+
+    t._model = IntoTheLead()
+    short, _ = _ending_clip(0.9, 2.0)
+    window = t.decode_window(short, 1.0, None)
+    # the whole of this window's text was the ending: cut to nothing, which
+    # loses nothing real (the real words are before it, in the lead)
+    assert window.text == "" and window.dropped == "תודה רבה.", \
+        (window.text, window.dropped)
+    assert [w[0] for w in window.words] == ["‫תודה", "רבה."]
 
 
 def test_a_dropped_ending_is_written_to_transcripts_log_under_its_ok_line():
@@ -3931,9 +3972,48 @@ def test_a_dropped_ending_is_written_to_transcripts_log_under_its_ok_line():
     assert app._transcribe(RIFF, "he").dropped == "תודה רבה."
     src = Path(main_mod.__file__).read_text("utf-8")
     for ok in ('transcript_log.info("OK | %.1fs | %s | %.1fs latency | %s",',
-               'transcript_log.info("OK | PHONE | %s | %.1fs latency | %s",'):
+               'transcript_log.info("OK | PHONE | %s | %.1fs latency | %s",',
+               'transcript_log.info("DRAINED | %.1fs | %s | %s", item.seconds,'):
         at = src.index(ok)
-        assert 0 < src.index("_note_dropped(decoded)", at) - at < 200, ok
+        assert 0 < src.index("_note_dropped(", at) - at < 300, ok
+    # the desk's OK line names the pieces' too, and --drain reads the
+    # backend's own, the recording being deleted right after
+    desk = src.index('transcript_log.info("OK | %.1fs | %s | %.1fs latency | %s",')
+    assert src.index("_note_dropped(decoded if decoded is not None else "
+                     "pieced)", desk) - desk < 300
+    drained = src.index('transcript_log.info("DRAINED |')
+    assert src.index('_note_dropped(str(getattr(transcriber, "last_dropped"',
+                     drained) - drained < 400
+
+    # a recording the ask card cut into pieces: every piece ends where its
+    # recording does, so what each one dropped is gathered for the line
+    class Interrupted:
+        _question_texts = ["ארבע."]
+
+        def _transcribe(self, wav, language=None):
+            return {b"a": main_mod.Decoded("אחת", "local",
+                                           dropped="תודה רבה."),
+                    b"b": main_mod.Decoded("חמש", "local"),
+                    b"c": ("שש", "local")}[wav]
+
+    got = main_mod.App._transcribe_pieces(
+        Interrupted(), [(False, b"a"), (True, b"q"), (False, b"b"),
+                        (False, b"c")], None)
+    text, backend = got
+    assert text == "אחת ארבע. חמש שש" and backend == "local", got
+    assert got.dropped == "תודה רבה."
+    seen.clear()
+    tl.addHandler(catch)
+    tl.setLevel(logging.INFO)
+    try:
+        main_mod._note_dropped(got)
+        main_mod._note_dropped("בבקשה.")
+        main_mod._note_dropped("")
+    finally:
+        tl.removeHandler(catch)
+        tl.setLevel(level)
+    assert seen == ["DROPPED | invented ending | תודה רבה.",
+                    "DROPPED | invented ending | בבקשה."], seen
 
 
 def test_the_invented_ending_leaves_the_text_and_never_the_words():

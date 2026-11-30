@@ -1419,23 +1419,28 @@ class LocalWhisperTranscriber:
         return segs, text
 
     def _ending(self, words, wav_bytes: bytes, segs, language: str,
-                text: str, cut_text, quiet: bool = False) -> tuple[str, str]:
+                text: str, cut_text, quiet: bool = False,
+                shown=None) -> tuple[str, str]:
         """A decode that reached the END of its recording, without its
         invented ending (invented_ending) -> (text, the dropped words as
         one string, "" when nothing was dropped). `words` are the words of
         `segs` (the decode's segments), times from the start of
         `wav_bytes`; `text` is the decode's text and `cut_text(n)` the
-        same text without its last n words.
+        same text without its last n words. `shown`: the words `text` is
+        made of, when that is fewer than `words` (a rolling tail's lead is
+        decoded but belongs to the window before) — the dropped string
+        names only those the cut takes from `text`.
 
         Left as it came: while [local] drop_invented_ending is off; for a
         language the guard was not measured on (Hebrew only — an English
         decode and the general model's witness are untouched); and when
-        the text without the ending would be eaten whole by the checks
-        after it (a stock phrase for silence, the boilerplate tail) that
-        left the text with it alone — a said "תודה רבה" plus an invented
-        word would otherwise paste nothing. Never fatal: a guard that
-        fails costs nothing but itself. `quiet` keeps the log line out
-        (the second reading's decodes: their dictation was pasted)."""
+        the checks after it (_settle's: the loop cut, a stock phrase for
+        silence, the boilerplate tail) would leave nothing of the words
+        the cut leaves but something of the text with the ending — a said
+        "תודה רבה" plus an invented word would otherwise paste nothing.
+        Never fatal: a guard that fails costs nothing but itself. `quiet`
+        keeps the log line out (the second reading's decodes: their
+        dictation was pasted)."""
         if not self.drop_invented_ending or not words or language != "he":
             return text, ""
 
@@ -1449,7 +1454,12 @@ class LocalWhisperTranscriber:
             if not count:
                 return text, ""
             cut = cut_text(count)
-            if self._eaten(cut) and not self._eaten(text):
+            # a cut that leaves words the checks would then take, where
+            # they would have left some of the uncut text: not made. A cut
+            # that leaves no words at all (a rolling tail that was all
+            # ending) loses nothing real — the real words are before it
+            if cut.strip() and not self._left_by_checks(cut) \
+                    and self._left_by_checks(text):
                 if not quiet:
                     log.info("decoder: an invented-looking ending of %d "
                              "word(s) kept — without it the checks after "
@@ -1458,8 +1468,9 @@ class LocalWhisperTranscriber:
         except Exception as e:
             log.debug("invented-ending check skipped (%s)", e)
             return text, ""
-        gone = words[-count:]
-        if not quiet:
+        shown = words if shown is None else list(shown)
+        gone = shown[-min(count, len(shown)):] if shown else []
+        if not quiet and gone:
             # counted, never a word (D8): the words go to transcripts.log
             # (main.App._note_dropped) and stay in the sidecar's `words`
             log.info("decoder: dropped an invented ending — %d word(s) in "
@@ -1469,13 +1480,17 @@ class LocalWhisperTranscriber:
             " ".join(str(w[0]).strip() for w in gone)).strip()
         return cut, dropped
 
-    def _eaten(self, text: str) -> bool:
-        """Would _settle's whole-text checks take this text away, or cut
-        its tail: a stock phrase for silence, the boilerplate?"""
+    def _left_by_checks(self, text: str) -> str:
+        """What _settle's whole-text checks would leave of `text`, in its
+        order — the loop cut, a stock phrase for silence, the boilerplate
+        tail — with none of its log lines: asked before the checks run."""
+        text = _LOOP_RUN.sub(" ", text)
         if text.strip(" .,!?").lower() in _HALLUCINATED_SILENCE:
-            return True
-        return bool(self._boilerplate) and bool(
-            cleanup_mod.strip_trailing_boilerplate(text, self._boilerplate)[1])
+            return ""
+        if self._boilerplate:
+            text, _removed = cleanup_mod.strip_trailing_boilerplate(
+                text, self._boilerplate)
+        return text.strip()
 
     @staticmethod
     def _words_of(segs) -> list[tuple]:
@@ -1629,7 +1644,8 @@ class LocalWhisperTranscriber:
                 decoded, wav_bytes, segs, self._language, text,
                 (lambda n: _trim(segs, lead_s, keep_s, drop_last=n)[1])
                 if trimmed else
-                (lambda n: _text_keeping(segs, len(decoded) - n)))
+                (lambda n: _text_keeping(segs, len(decoded) - n)),
+                shown=words)
         window = self._settle(words, text)
         window.dropped = dropped
         return window
