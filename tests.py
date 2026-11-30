@@ -9913,12 +9913,7 @@ def test_real_config_has_a_multi_model_runway() -> None:
 
 
 def _tmp_vocab(**kw):
-    """A vocabulary of learned words ALONE: without the product's own
-    pairs (vocab.BUILT_IN), so a test about learning reads exactly what it
-    taught. The built-in pairs have tests of their own; pass `built_in=`
-    to have them."""
     import tempfile
-    kw.setdefault("built_in", ())
     return vocab_mod.Vocab(Path(tempfile.mkdtemp(prefix="vocab-"))
                            / "vocab.json", **kw)
 
@@ -10187,7 +10182,7 @@ def test_a_new_install_writes_the_products_name_as_deskit() -> None:
     """The clean week on a fresh 1.0.8 (2026-11-29): no learned words, so
     the decoder's "דסקיט" / "דסקית" was pasted as it came, 15 times in 8
     recordings. The product's own pairs are in the code: they repair from
-    the first dictation, put "DeskIT" in the decoder's prompt, and are
+    the first dictation, put nothing in the decoder's prompt, and are
     never a row of the person's file — so they never reach the account."""
     import tempfile
     import sync as sync_mod
@@ -10209,13 +10204,11 @@ def test_a_new_install_writes_the_products_name_as_deskit() -> None:
     # real Hebrew words that look like it stay as they are
     for said in ("הדסק של החדשות", "דיסקית", "דסק", "דסקיטים"):
         assert v.apply(said) == (said, []), said
-    # the name is in the decoder's prompt from the first dictation
-    assert v.terms() == ["DeskIT"] and v.hotwords() == "DeskIT", v.terms()
-    # ...after the person's own seeds, ahead of anything learned, once
-    s = _tmp_vocab(seed_terms=("Massif",), built_in=vocab_mod.BUILT_IN)
+    # ...and nothing in the decoder's prompt: the paste is where the fix is
+    assert v.terms() == [] and v.hotwords() == "", v.terms()
+    s = _tmp_vocab(seed_terms=("Massif",))
     s.learn("xpogo", "Expo Go")
-    s.learn("deskit", "DeskIT")
-    assert s.terms() == ["Massif", "DeskIT", "Expo Go"], s.terms()
+    assert s.terms() == ["Massif", "Expo Go"], s.terms()
     # nothing of it is the person's: not on disk, not in a sync row, not
     # in the repair pass's glossary
     assert not path.exists(), "reading the name wrote the person's file"
@@ -10254,14 +10247,54 @@ def test_a_persons_own_pair_for_the_name_wins() -> None:
     # forgetting the person's pair gives the built-in pair back
     v.forget("דסקיט")
     assert v.apply("דסקיט")[0] == "DeskIT"
+    # both heard forms the person's own: the built-in is live nowhere
+    both = _tmp_vocab(replace_after_hits=2)
+    both.learn("דסקיט", "דסק IT")
+    both.learn("דסקית", "דסק IT")
+    out, applied = both.apply("פתחתי את דסקיט ואת דסקית")
+    assert (out, applied) == ("פתחתי את דסקיט ואת דסקית", []), (out, applied)
+    assert "DeskIT" not in both.hotwords() + str(both.glossary())
+
+
+def test_correcting_the_pasted_name_back_keeps_the_word_as_it_was_heard() -> None:
+    """The way to say "leave דסקית as it is": correct the pasted "DeskIT"
+    back with the correction key. heard_by_decoder drops that pair, since
+    "DeskIT" is the app's own rewrite; it becomes a kept pair for the form
+    the decoder really wrote instead, which wins over the built-in pair
+    from the first correction, changes no text, is no hotword and no
+    glossary line, travels like any of the person's words, and Forget
+    takes it away again."""
+    import sync as sync_mod
+    v = _tmp_vocab(replace_after_hits=2)
+    raw = "פתחתי את דסקית היום"
+    shown = v.apply(raw)[0]
+    assert shown == "פתחתי את DeskIT היום", shown
+    assert v.learn_from_edit(shown, raw, heard_in=raw) == [("דסקית", "דסקית")]
+    assert v.apply(raw) == (raw, [])
+    assert v.apply("ראיתי דסקיט")[0] == "ראיתי DeskIT", "the other form is untouched"
+    assert v.hotwords() == "" and v.glossary() == [], (v.hotwords(), v.glossary())
+    assert [(r["heard"], r["meant"]) for r in sync_mod.vocab_rows(v.corrections)] == \
+        [("דסקית", "דסקית")]
+    v.forget("דסקית")
+    assert v.apply(raw)[0] == shown
+    # behind a prefix letter, as it is pasted
+    w = _tmp_vocab()
+    said = "שלחתי לדסקיט"
+    assert w.learn_from_edit(w.apply(said)[0], said, heard_in=said) == \
+        [("דסקיט", "דסקיט")]
+    assert w.apply(said) == (said, [])
+    # only where the decoder really wrote it
+    x = _tmp_vocab()
+    assert x.learn_from_edit("את DeskIT", "את דסקית", heard_in="את זה") == []
+    assert x.corrections == []
 
 
 def test_the_products_name_goes_off_with_the_vocabulary_switch() -> None:
     """vocab.enabled false is "use no learned words", and the built-in
     pairs are words: the repair pass leaves the name as the decoder wrote
-    it, and the prompt callable (the lambda in App.__init__, held by
-    test_the_vocab_command_is_the_desk_door_into_the_running_list) is
-    empty."""
+    it — on a dictation, a question to the ask card and a dictated problem
+    report alike: every vocab.apply in main.py stands under the switch —
+    and the prompt callable (the lambda in App.__init__) is empty."""
     import dataclasses
     import inspect
     import shutil
@@ -10277,9 +10310,27 @@ def test_the_products_name_goes_off_with_the_vocabulary_switch() -> None:
         src = inspect.getsource(main_mod.App.__init__)
         assert "lambda: self.vocab.hotwords()" in src and \
             "if self.cfg.vocab.enabled else \"\"" in src
-        assert "DeskIT" in app.vocab.hotwords()
+        assert app.vocab.hotwords() == ""
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    # Every repair in main.py asks the switch first: the dictation
+    # (_improve), the ask card's question and the dictated problem report.
+    # The last two called vocab.apply() bare until 2026-11-30.
+    import ast
+    tree = ast.parse((REPO / "main.py").read_text("utf-8"))
+    parents = {child: node for node in ast.walk(tree)
+               for child in ast.iter_child_nodes(node)}
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and ast.unparse(n.func) == "self.vocab.apply"]
+    assert len(calls) >= 3, len(calls)
+    for call in calls:
+        node, gated = call, False
+        while node in parents:
+            node = parents[node]
+            if isinstance(node, ast.If) and "self.cfg.vocab.enabled" in ast.unparse(node.test):
+                gated = True
+                break
+        assert gated, f"main.py:{call.lineno} repairs without asking vocab.enabled"
 
 
 def test_a_prefix_letter_before_a_learned_latin_word_takes_a_hyphen() -> None:
@@ -10303,8 +10354,7 @@ def test_a_corrupt_vocab_file_does_not_stop_dictation() -> None:
     path.write_text("{not json at all", "utf-8")
     v = vocab_mod.Vocab(path, seed_terms=("Massif",))
     assert len(v) == 0
-    # the seeds and the product's own name do not live in the file
-    assert v.hotwords() == "Massif DeskIT", v.hotwords()
+    assert v.hotwords() == "Massif"
 
 
 def test_the_vocabulary_survives_a_round_trip() -> None:
@@ -11356,9 +11406,11 @@ def test_a_broken_vocabulary_does_not_break_transcription() -> None:
 
 def test_an_empty_vocabulary_sends_no_hotwords() -> None:
     """None, not "" — an empty string would still open a prompt block and
-    spend the sot_prev token for nothing."""
-    v = _tmp_vocab()
-    assert v.hotwords() == ""
+    spend the sot_prev token for nothing. A real new install, the
+    product's own pairs (vocab.BUILT_IN) included: they repair the paste
+    and put nothing in the prompt."""
+    v = _tmp_vocab(built_in=vocab_mod.BUILT_IN)
+    assert v.built_in and v.hotwords() == "", v.hotwords()
 
     from transcribers.local_whisper import LocalWhisperTranscriber
     t = LocalWhisperTranscriber.__new__(LocalWhisperTranscriber)
@@ -30140,8 +30192,7 @@ def test_the_engine_proposes_on_a_card_and_learns_only_what_was_accepted(
                           {"text": text, "raw": text, "seconds": 3.0},
                           seconds=3.0)
         recent = _ReviewRecent([item], tmp)
-        # learned words alone: what a card teaches is the question here
-        v = vocab_mod.Vocab(tmp / "vocab.json", built_in=())
+        v = vocab_mod.Vocab(tmp / "vocab.json")
         shown, applied = [], []
         # Every family carded, so this is the whole channel for a Hebrew
         # ("context") change too; which families pop up by default is

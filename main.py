@@ -7491,7 +7491,9 @@ class App:
                     injector.clear_placeholder(placeholder, hwnd,
                                                marker=marker)
             try:
-                cleaned, _applied = self.vocab.apply(cleaned)
+                # the Words list's Use them switch, as in _improve
+                if self.cfg.vocab.enabled:
+                    cleaned, _applied = self.vocab.apply(cleaned)
             except Exception:
                 log.exception("the vocabulary repair failed on a screen "
                               "question — using the raw transcript")
@@ -7565,7 +7567,9 @@ class App:
         # this one as the transcript it is complaining about.
         if to_prompt:
             try:
-                cleaned, _applied = self.vocab.apply(cleaned)
+                # the Words list's Use them switch, as in _improve
+                if self.cfg.vocab.enabled:
+                    cleaned, _applied = self.vocab.apply(cleaned)
             except Exception:
                 log.exception("the vocabulary repair failed on a dictated "
                               "problem report — using the raw transcript")

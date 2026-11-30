@@ -152,12 +152,15 @@ _LATIN = re.compile(r"[A-Za-z0-9]")
 # person's vocab.json, so sync.vocab_rows never sees them and the account
 # never holds them; every copy has them because it runs this code. They
 # repair the text at once (no replace_after_hits: the pair was decided by
-# the product, not guessed from one slip in the edit box) and their meant
-# form is a hotword from the first dictation. "DeskIT" is Latin, the kind
-# of term the prompt is for: the invented-tail incident of 2026-09-02 that
-# hebrew_after_hits guards against was ordinary Hebrew words in the prompt.
-# A person's own pair for the same heard form wins (apply), and
-# vocab.enabled off turns these off with everything else (main.App).
+# the product, not guessed from one slip in the edit box). They are NOT
+# hotwords: decoded again with "DeskIT" in the hotwords, those 8
+# recordings spelled the name exactly as without it, all 15 times, so
+# the paste is where the fix is; whether any default term belongs in the
+# decoder's prompt is a measurement of its own.
+# A person's own pair for the same heard form wins (apply), correcting the
+# pasted "DeskIT" back to what the decoder wrote keeps it that way
+# (learn_from_edit), and vocab.enabled off turns these off with
+# everything else (main.App).
 BUILT_IN: tuple[tuple[str, str], ...] = (
     ("דסקיט", "DeskIT"),
     ("דסקית", "DeskIT"),
@@ -174,6 +177,16 @@ def _glue(prefix: str, meant: str) -> str:
     if prefix and prefix[-1] not in "-־" and _LATIN.match(meant):
         return prefix + "-" + meant
     return prefix + meant
+
+
+def _kept(entry: dict) -> bool:
+    """A pair whose corrected form IS its heard form: "leave it as the
+    decoder wrote it". The only way one is made is a person correcting a
+    built-in pair's output back (Vocab.learn_from_edit). It changes no
+    text and is no hotword; it exists to win over the built-in pair for
+    its heard form, and Forget on the Words list takes it away."""
+    return (str(entry.get("heard", "")).strip().lower()
+            == str(entry.get("meant", "")).strip().lower())
 
 
 def family(heard: str, meant: str) -> str:
@@ -431,9 +444,9 @@ class Vocab:
                  built_in: tuple[tuple[str, str], ...] = BUILT_IN):
         self.path = path
         self.seed_terms = tuple(t.strip() for t in seed_terms if t.strip())
-        #: The product's own pairs (BUILT_IN). Held here, never in
-        #: `corrections`, so nothing that saves or syncs the store sees
-        #: them. A test about learned words alone passes ().
+        #: The product's own pairs (BUILT_IN): the repair pass only, never
+        #: the decoder's prompt. Held here, never in `corrections`, so
+        #: nothing that saves or syncs the store sees them.
         self.built_in = tuple((str(h).strip(), str(m).strip())
                               for h, m in built_in
                               if str(h).strip() and str(m).strip())
@@ -732,12 +745,40 @@ class Vocab:
         """
         pairs = diff_corrections(raw, fixed)
         if heard_in is not None:
-            pairs = heard_by_decoder(pairs, heard_in)
+            undone = self._built_in_undone(pairs, heard_in)
+            pairs = (heard_by_decoder([p for p in pairs if p not in undone],
+                                      heard_in)
+                     + [(said, said) for said in dict.fromkeys(undone.values())])
         for heard, meant in pairs:
             self.learn(heard, meant)
         if pairs:
             self.save()
         return pairs
+
+    def _built_in_undone(self, pairs: list[tuple[str, str]],
+                         heard_in: str) -> dict[tuple[str, str], str]:
+        """The pairs that put a built-in pair's output back the way the
+        decoder wrote it — the pasted "DeskIT" (or "ל-DeskIT") corrected
+        to "דסקית" (or "לדסקית") — each with that built-in heard form.
+
+        heard_by_decoder drops such a pair, rightly: "DeskIT" is the
+        app's own rewrite, not something the decoder said. But it is the
+        person saying "leave this word as it was", and the honest lesson
+        is a kept pair (_kept) for the heard form: it wins over the
+        built-in pair from its first correction, and Forget undoes it.
+        Only when the decoder really wrote that form, prefix and all."""
+        out: dict[tuple[str, str], str] = {}
+        for heard, meant in pairs:
+            for b_heard, b_meant in self.built_in:
+                was = re.fullmatch(rf"({_PREFIX}{{0,3}})[\-־]?{re.escape(b_meant)}",
+                                   heard, re.IGNORECASE)
+                now = re.fullmatch(rf"({_PREFIX}{{0,3}})[\-־]?{re.escape(b_heard)}",
+                                   meant, re.IGNORECASE)
+                if was and now and was.group(1) == now.group(1) \
+                        and _matcher(b_heard, b_meant)[0].search(heard_in):
+                    out[(heard, meant)] = b_heard
+                    break
+        return out
 
     def learn_auto(self, heard: str, meant: str, source: str,
                    glossary_only: bool = False) -> dict | None:
@@ -847,11 +888,10 @@ class Vocab:
         seen: set[str] = set()
         # Seeds first and unconditionally: they are the user's own stack,
         # written by hand in config.toml, and should never be crowded out by
-        # whatever was corrected most recently. The product's own name
-        # (BUILT_IN) right after them, ahead of anything learned: on a new
-        # install it is the whole list.
+        # whatever was corrected most recently. A pair kept as it was
+        # heard (_kept) is no term at all.
+        human = [c for c in human if not _kept(c)]
         for term in (self.seed_terms
-                     + tuple(m for _h, m in self.built_in)
                      + tuple(c["meant"] for c in human)
                      + tuple(c["meant"] for c in auto)):
             key = term.strip().lower()
@@ -895,7 +935,8 @@ class Vocab:
                                      str(c.get("last", ""))),
                       reverse=True)
         return [(c.get("heard", ""), c["meant"])
-                for c in (human + auto)[:limit] if c.get("heard")]
+                for c in [c for c in human + auto if not _kept(c)][:limit]
+                if c.get("heard")]
 
     def known_garbles(self) -> set[str]:
         """Lowercased heard-forms, for deciding whether a transcript is
@@ -931,16 +972,16 @@ class Vocab:
 
         The product's own pairs (BUILT_IN) are ready from the first
         dictation, and a person's own pair for the same heard form wins:
-        one that means something else turns that built-in pair off at its
-        first correction; one that agrees and is not ready yet leaves the
-        built-in pair working, so a correction to the right answer never
-        stops it.
+        one that means something else — a kept pair (_kept) included —
+        turns that built-in pair off at its first correction; one that
+        agrees and is not ready yet leaves the built-in pair working, so a
+        correction to the right answer never stops it.
         """
         if not text.strip():
             return text, []
         ready = [c for c in self.corrections
                  if int(c.get("hits", 1)) >= self.replace_after_hits
-                 and c.get("heard")]
+                 and c.get("heard") and not _kept(c)]
         mine = {str(c.get("heard", "")).strip().lower(): c
                 for c in self.corrections
                 if int(c.get("hits", 1)) > 0 and c.get("heard")}
