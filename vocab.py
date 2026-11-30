@@ -138,6 +138,43 @@ HOTWORD_TOKEN_LIMIT = 223
 
 _LATIN = re.compile(r"[A-Za-z0-9]")
 
+# THE PRODUCT'S OWN NAME, on every install (2026-11-30). A new copy has no
+# learned words, so nothing taught it that "DeskIT" is one: the owner's
+# clean week on a fresh 1.0.8 account wrote it in Hebrew letters every time.
+# Counted that night over the 85 recordings kept in both of his copies'
+# recent\ folders: the decoder wrote the name 15 times in 8 recordings,
+# always one of these two spellings, 7 of them behind a prefix letter
+# (ל, ב, מ). Once the repair pass then turned "לדסקית" into "לדסקטופ".
+# Neither spelling is a Hebrew word. "דסק" alone is one (a news desk) and
+# "דיסקית" is one (a disc, a diskette); both stay out.
+#
+# These pairs live HERE and nowhere else. They are never written into a
+# person's vocab.json, so sync.vocab_rows never sees them and the account
+# never holds them; every copy has them because it runs this code. They
+# repair the text at once (no replace_after_hits: the pair was decided by
+# the product, not guessed from one slip in the edit box) and their meant
+# form is a hotword from the first dictation. "DeskIT" is Latin, the kind
+# of term the prompt is for: the invented-tail incident of 2026-09-02 that
+# hebrew_after_hits guards against was ordinary Hebrew words in the prompt.
+# A person's own pair for the same heard form wins (apply), and
+# vocab.enabled off turns these off with everything else (main.App).
+BUILT_IN: tuple[tuple[str, str], ...] = (
+    ("דסקיט", "DeskIT"),
+    ("דסקית", "DeskIT"),
+)
+
+
+def _glue(prefix: str, meant: str) -> str:
+    """A prefix letter put back in front of the corrected form. Hebrew
+    joins its prefix to a word in Latin letters or digits with a hyphen
+    ("ל-GitHub", "ב-2026"), so a bare prefix gets one when `meant` starts
+    that way: "לדסקית" becomes "ל-DeskIT", never "לDeskIT". A prefix that
+    came with its own hyphen or maqaf keeps it, and a Hebrew `meant` is
+    glued as it always was ("לסירקה" -> "לסריקה")."""
+    if prefix and prefix[-1] not in "-־" and _LATIN.match(meant):
+        return prefix + "-" + meant
+    return prefix + meant
+
 
 def family(heard: str, meant: str) -> str:
     """The A/B split of the module docstring, decided from one pair.
@@ -390,9 +427,16 @@ class Vocab:
     def __init__(self, path: Path, seed_terms: tuple[str, ...] = (),
                  max_terms: int = 40, replace_after_hits: int = 2,
                  auto_after: int = 2, max_auto_terms: int = 12,
-                 hebrew_after_hits: int = 3):
+                 hebrew_after_hits: int = 3,
+                 built_in: tuple[tuple[str, str], ...] = BUILT_IN):
         self.path = path
         self.seed_terms = tuple(t.strip() for t in seed_terms if t.strip())
+        #: The product's own pairs (BUILT_IN). Held here, never in
+        #: `corrections`, so nothing that saves or syncs the store sees
+        #: them. A test about learned words alone passes ().
+        self.built_in = tuple((str(h).strip(), str(m).strip())
+                              for h, m in built_in
+                              if str(h).strip() and str(m).strip())
         self.max_terms = max_terms
         self.replace_after_hits = replace_after_hits
         # How many corrections a HEBREW pair needs before its corrected
@@ -803,8 +847,11 @@ class Vocab:
         seen: set[str] = set()
         # Seeds first and unconditionally: they are the user's own stack,
         # written by hand in config.toml, and should never be crowded out by
-        # whatever was corrected most recently.
+        # whatever was corrected most recently. The product's own name
+        # (BUILT_IN) right after them, ahead of anything learned: on a new
+        # install it is the whole list.
         for term in (self.seed_terms
+                     + tuple(m for _h, m in self.built_in)
                      + tuple(c["meant"] for c in human)
                      + tuple(c["meant"] for c in auto)):
             key = term.strip().lower()
@@ -881,12 +928,29 @@ class Vocab:
           pair has claimed is never matched again — so one pair's output
           can never become another pair's input, which the old loop of
           `subn`s over its own growing result allowed.
+
+        The product's own pairs (BUILT_IN) are ready from the first
+        dictation, and a person's own pair for the same heard form wins:
+        one that means something else turns that built-in pair off at its
+        first correction; one that agrees and is not ready yet leaves the
+        built-in pair working, so a correction to the right answer never
+        stops it.
         """
         if not text.strip():
             return text, []
         ready = [c for c in self.corrections
                  if int(c.get("hits", 1)) >= self.replace_after_hits
                  and c.get("heard")]
+        mine = {str(c.get("heard", "")).strip().lower(): c
+                for c in self.corrections
+                if int(c.get("hits", 1)) > 0 and c.get("heard")}
+        for heard, meant in self.built_in:
+            own = mine.get(heard.lower())
+            if own is None or (
+                    int(own.get("hits", 1)) < self.replace_after_hits
+                    and str(own.get("meant", "")).strip().lower()
+                    == meant.lower()):
+                ready.append({"heard": heard, "meant": meant})
         if not ready:
             return text, []
         applied: list[str] = []
@@ -906,7 +970,7 @@ class Vocab:
                 # Built here, not by a template: `meant` is user data and a
                 # literal backslash or \1 in it would otherwise be read as a
                 # group reference and corrupt the output.
-                taken.append((start, end, m.group(1) + meant))
+                taken.append((start, end, _glue(m.group(1), meant)))
                 fired = True
             if fired:
                 applied.append(f"{heard} -> {meant}")
