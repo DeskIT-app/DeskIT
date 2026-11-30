@@ -23,9 +23,10 @@ second — see [The downloads](#the-downloads).
 
 ## Welcome
 
-Three sentences about where your voice goes — it stays on this computer, what you said is kept
-on this PC and a copy in your account is locked, nothing you say leaves this PC unless you say
-yes first — and a link,
+Four sentences about what leaves this PC — your voice stays on this PC, unless you add it to a
+problem report; signing in sends your account details and the sync sends your settings; learned
+words, what you said and cloud keys sync locked, for your devices only; anything else of yours
+leaves only when you turn it on yourself — and a link,
 **How to check this yourself**, to [chapter 4](04-privacy). **Next**.
 
 ![Your account](../img/02-account.png)

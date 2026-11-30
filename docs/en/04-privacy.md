@@ -6,9 +6,10 @@ title: 4. Privacy, and how to check it yourself
 
 # 4. Privacy, and how to check it yourself
 
-Your voice stays on this computer. What you said is kept on this PC; a copy in your account is
-locked.
-Nothing you say leaves this PC unless you say yes first.
+Your voice stays on this PC, unless you add it to a problem report.
+Signing in sends your account details; the sync sends your settings.
+Learned words, what you said and cloud keys sync locked, for your devices only.
+Anything else of yours leaves only when you turn it on yourself.
 
 Every claim below comes with a way to check it that does not require trusting us. Four of the
 checks take ten minutes together; two more are for the sceptic with an afternoon.
