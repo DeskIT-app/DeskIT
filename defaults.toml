@@ -2093,6 +2093,24 @@ rolling_window_s = 25.0          # how much settled audio a stretch waits for
 stop_empty_passes = true         # end the decode at an empty last pass;
                                  # false = faster-whisper's loop as it was
 #
+# THE INVENTED ENDING (2026-11-29). Speech, then quiet, then the end of the
+# clip, and the decoder writes a subtitle file's closing line: a fresh install
+# pasted "... תודה רבה." under a latched dictation whose last 3.9 s were near-
+# digital silence, the two words stamped 40 and 20 ms long over it. faster-
+# whisper's own guard drops such words only with silence on BOTH sides, and an
+# invented ending is glued to the last real word. So the end of a recording is
+# held to the rest of the evidence: every trailing word squeezed under 0.1 s by
+# the aligner and anomalous by faster-whisper's own score, or a short last
+# segment the decoder doubts (avg_logprob under -0.7, the bar a whole window is
+# held to); and either way over audio under rolling.py's FLOOR (0.003, his
+# room is 0.0000-0.0009), with real words before it, in a Hebrew decode. A
+# word said aloud is long, confident and loud, so "תודה" said stays. On the
+# card, 2,318 decodes: 24 endings dropped, no word of the truth.
+drop_invented_ending = true      # leave such an ending out of the text (the
+                                 # words go to transcripts.log as DROPPED,
+                                 # and stay in the sidecar); false = the
+                                 # text exactly as the decoder wrote it
+#
 # THE LANGUAGE, DECIDED WHILE YOU SPEAK (2026-11-28). The release asks the
 # English detector about the whole recording, 0.2-0.4 s on every dictation
 # (p50 0.21 s, a quarter of the wait), and the detector reads only the first

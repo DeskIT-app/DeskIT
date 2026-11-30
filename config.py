@@ -390,6 +390,17 @@ class LocalConfig:
     # 19.3 s tail of a 127 s dictation took 5.45 s in 28 passes, 26 of them
     # empty, over its last 2.6 s of quiet. False = the loop as it was.
     stop_empty_passes: bool = True
+    # Leave out of the text an ending the decoder invented over the quiet
+    # at the end of a recording: trailing words it squeezed under 0.1 s and
+    # faster-whisper's own score calls anomalous, or a short last segment
+    # it doubts (avg_logprob under -0.7), either one over audio under
+    # rolling.py's FLOOR (0.003), real words before it, Hebrew decodes only
+    # (local_whisper.invented_ending). Measured 2026-11-29: the "תודה רבה."
+    # a fresh install pasted after a latched dictation, 40 and 20 ms over
+    # digital silence; on the card, 2,318 decodes, 24 endings dropped and
+    # no word of the truth. The words go to transcripts.log (DROPPED) and
+    # stay in the sidecar. False = the text as the decoder wrote it.
+    drop_invented_ending: bool = True
     # Make the release's language decision while the key is still held,
     # once 30 s of speech exist (LocalWhisperTranscriber.early_language):
     # the release then skips its 0.2-0.4 s language check. Exact, because
@@ -2010,6 +2021,8 @@ def build(data: dict) -> Config:
                 "rolling_window_s", LocalConfig.rolling_window_s)),
             stop_empty_passes=bool(local.get(
                 "stop_empty_passes", LocalConfig.stop_empty_passes)),
+            drop_invented_ending=bool(local.get(
+                "drop_invented_ending", LocalConfig.drop_invented_ending)),
             early_language=bool(local.get(
                 "early_language", LocalConfig.early_language)),
             warm_after_away_min=float(local.get(

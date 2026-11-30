@@ -26,6 +26,13 @@ sentence is the app's, no owner words, every screen name is real).
 
 ## Pictures still to take (chapter 14.2)
 
+All twenty-two in `img/` were retaken on 2026-11-29 from the released 1.0.8
+(tag `v1.0.8`, the app's B+ look), on the hidden desktop, muted, from a scratch
+`DESKIT_HOME` with invented content; the desk pictures are the web desk. The
+site itself wears the same look since that day: `_layouts/default.html` and
+`assets/site.css` carry `web/src/bplus.css`'s tokens, as `keyboard.html` does.
+The history of the first set follows.
+
 Taken on the hidden desktop, 2026-09-18 (the account page 2026-09-20): the eight wizard pages
 (`02-*.png`), the ask card's three-button state
 (`07-ollama-three-buttons.png`), and the eleven screens of the app itself

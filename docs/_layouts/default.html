@@ -1,9 +1,15 @@
 {%- comment -%}
 The one layout of the site (DISTRIBUTION_PLAN.md 14.1). Hebrew pages live
 under he/ and English under en/, each with its twin at the same name; the
-home page carries both languages, Hebrew first. The palette is the wizard's:
-warm graphite and gold. Fonts are the app's own Rubik, self-hosted, so a
-visitor's browser talks to nobody but GitHub Pages.
+home page carries both languages, Hebrew first. Since 2026-11-29 it wears
+the APP's own look, as docs/keyboard.html does (Yoav: "the design here
+should match the space look, like the phone page and like the app
+itself"): web/src/bplus.css's night ground with its sky of four soft
+fields and a ribbon, glass panes with their rim, round pills, iris for the
+one primary action, and the logo with its yellow dot. Fonts are the app's
+own Rubik, self-hosted, so a visitor's browser talks to nobody but GitHub
+Pages. Every URL is what it was: Google's sign-in screen links the home
+page, /privacy and /terms.
 {%- endcomment -%}
 {%- assign home = false -%}
 {%- if page.url == "/" or page.url == "/index.html" -%}{%- assign home = true -%}{%- endif -%}
@@ -14,40 +20,47 @@ visitor's browser talks to nobody but GitHub Pages.
 {%- assign guide = false -%}
 {%- if page.url contains "/he/" -%}{%- assign guide = true -%}{%- assign prefix = "/he/" -%}{%- assign twin = page.url | replace_first: "/he/", "/en/" | remove: ".html" -%}{%- endif -%}
 {%- if page.url contains "/en/" -%}{%- assign guide = true -%}{%- assign prefix = "/en/" -%}{%- assign twin = page.url | replace_first: "/en/", "/he/" | remove: ".html" -%}{%- endif -%}
+{%- assign here = "" -%}
+{%- if guide -%}{%- assign here = "guide" -%}{%- endif -%}
+{%- if page.url == "/privacy.html" -%}{%- assign here = "privacy" -%}{%- endif -%}
 <!DOCTYPE html>
 <html lang="{{ lang }}" dir="{{ dir }}">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#080a14">
 <title>{% if home %}{{ site.title }} — {{ site.description }}{% else %}{{ page.title }} · {{ site.title }}{% endif %}</title>
 <meta name="description" content="{{ page.description | default: site.description }}">
 <link rel="icon" href="{{ '/assets/icon.png' | relative_url }}">
 <link rel="stylesheet" href="{{ '/assets/site.css' | relative_url }}">
 </head>
 <body class="{% if home %}home{% elsif guide %}guide{% else %}plain{% endif %}">
+<div class="sky" aria-hidden="true"><i class="indigo"></i><i class="blue"></i><i class="plum"></i><i class="teal"></i><i class="rib"></i></div>
+<div class="grain" aria-hidden="true"></div>
+
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="{{ '/' | relative_url }}"><img src="{{ '/assets/icon.png' | relative_url }}" alt="" width="28" height="28"><span>DeskIT</span></a>
-    <nav>
+    <a class="brand" href="{{ '/' | relative_url }}"><img src="{{ '/assets/icon.png' | relative_url }}" alt="" width="30" height="30"><span>DeskIT</span></a>
+    <nav class="seg">
       {%- if lang == "he" %}
-      <a href="{{ '/he/quickstart' | relative_url }}">המדריך</a>
-      <a href="https://github.com/DeskIT-app/DeskIT/releases/latest/download/DeskIT-Setup.exe" download>להוריד</a>
-      <a href="https://github.com/DeskIT-app/DeskIT">הקוד</a>
-      <a href="{{ '/privacy' | relative_url }}">פרטיות</a>
+      <a class="item{% if here == 'guide' %} on{% endif %}" href="{{ '/he/quickstart' | relative_url }}">המדריך</a>
+      <a class="item" href="https://github.com/DeskIT-app/DeskIT/releases/latest/download/DeskIT-Setup.exe" download>להוריד</a>
+      <a class="item" href="https://github.com/DeskIT-app/DeskIT">הקוד</a>
+      <a class="item{% if here == 'privacy' %} on{% endif %}" href="{{ '/privacy' | relative_url }}">פרטיות</a>
       {%- else %}
-      <a href="{{ '/en/quickstart' | relative_url }}">Guide</a>
-      <a href="https://github.com/DeskIT-app/DeskIT/releases/latest/download/DeskIT-Setup.exe" download>Download</a>
-      <a href="https://github.com/DeskIT-app/DeskIT">Source</a>
-      <a href="{{ '/privacy' | relative_url }}">Privacy</a>
-      {%- endif %}
-      {%- if guide %}
-      {%- if lang == "he" %}<a class="lang" lang="en" dir="ltr" href="{{ twin | relative_url }}">English</a>
-      {%- else %}<a class="lang" lang="he" dir="rtl" href="{{ twin | relative_url }}">עברית</a>{% endif %}
-      {%- elsif home %}
-      <a class="lang" lang="en" dir="ltr" href="#english">English</a>
+      <a class="item{% if here == 'guide' %} on{% endif %}" href="{{ '/en/quickstart' | relative_url }}">Guide</a>
+      <a class="item" href="https://github.com/DeskIT-app/DeskIT/releases/latest/download/DeskIT-Setup.exe" download>Download</a>
+      <a class="item" href="https://github.com/DeskIT-app/DeskIT">Source</a>
+      <a class="item{% if here == 'privacy' %} on{% endif %}" href="{{ '/privacy' | relative_url }}">Privacy</a>
       {%- endif %}
     </nav>
+    {%- if guide %}
+    {%- if lang == "he" %}<a class="pill lang" lang="en" dir="ltr" href="{{ twin | relative_url }}">English</a>
+    {%- else %}<a class="pill lang" lang="he" dir="rtl" href="{{ twin | relative_url }}">עברית</a>{% endif %}
+    {%- elsif home %}
+    <a class="pill lang" lang="en" dir="ltr" href="#english">English</a>
+    {%- endif %}
   </div>
 </header>
 
@@ -59,17 +72,19 @@ visitor's browser talks to nobody but GitHub Pages.
 {%- for p in chapters %}{% if p.url == page.url %}{% assign i = forloop.index0 %}{% endif %}{% endfor -%}
 <div class="wrap guide-grid">
   <aside class="side">
-    <p class="side-head">{% if lang == "he" %}המדריך{% else %}The guide{% endif %}</p>
-    <ul>
-      {%- if quick %}
-      <li{% if quick.url == page.url %} class="here"{% endif %}><a href="{{ quick.url | remove: ".html" | relative_url }}">{{ quick.title }}</a></li>
-      {%- endif %}
-      {%- for p in chapters %}{% if p.url != quick_url %}
-      <li{% if p.url == page.url %} class="here"{% endif %}><a href="{{ p.url | remove: ".html" | relative_url }}">{{ p.title }}</a></li>
-      {%- endif %}{% endfor %}
-    </ul>
+    <nav class="glass side-card">
+      <p class="side-head">{% if lang == "he" %}המדריך{% else %}The guide{% endif %}</p>
+      <ul>
+        {%- if quick %}
+        <li{% if quick.url == page.url %} class="here"{% endif %}><a href="{{ quick.url | remove: ".html" | relative_url }}">{{ quick.title }}</a></li>
+        {%- endif %}
+        {%- for p in chapters %}{% if p.url != quick_url %}
+        <li{% if p.url == page.url %} class="here"{% endif %}><a href="{{ p.url | remove: ".html" | relative_url }}">{{ p.title }}</a></li>
+        {%- endif %}{% endfor %}
+      </ul>
+    </nav>
   </aside>
-  <main class="content">
+  <main class="content sheet">
     {{ content }}
     {%- if i >= 0 %}
     {%- assign pi = i | minus: 1 -%}{%- assign ni = i | plus: 1 -%}
@@ -80,15 +95,21 @@ visitor's browser talks to nobody but GitHub Pages.
     {%- endif %}
   </main>
 </div>
-{%- else %}
-<main class="wrap content{% if home %} home-content{% endif %}">
+{%- elsif home %}
+<main class="wrap content home-content">
   {{ content }}
 </main>
+{%- else %}
+<div class="wrap plain-wrap">
+  <main class="content sheet">
+    {{ content }}
+  </main>
+</div>
 {%- endif %}
 
 <footer class="foot">
   <div class="wrap">
-    <span>DeskIT · Apache-2.0</span>
+    <span class="foot-brand"><img src="{{ '/assets/icon.png' | relative_url }}" alt="" width="18" height="18">DeskIT · Apache-2.0</span>
     <a href="{{ '/privacy' | relative_url }}">{% if lang == "he" %}מדיניות פרטיות{% else %}Privacy policy{% endif %}</a>
     <a href="{{ '/terms' | relative_url }}">{% if lang == "he" %}תנאי החשבון{% else %}Account terms{% endif %}</a>
     <a href="https://github.com/DeskIT-app/DeskIT">GitHub</a>
