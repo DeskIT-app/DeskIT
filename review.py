@@ -183,11 +183,17 @@ def apply_changes(text: str, changes: list[dict]) -> str:
             # "קובץ ," is not a sentence: the mark the tail left behind
             # belongs to the words that are gone.
             tail = re.sub(r"^[\s,;:\-–—]+", "", tail)
-            out = (head + (" " if tail and not tail[0] in ".!?" else "")
+            # "…" (a trailing-off, cleanup.ELLIPSIS) ends a sentence
+            # the way a full stop does: it stays, glued to the last word
+            out = (head + (" " if tail and not tail[0] in ".!?\u2026"
+                           else "")
                    + tail).rstrip(" ,;:-–—")
         else:
             out = out[:s] + str(change.get("after", "")) + out[e:]
-    return re.sub(r"\s+([,.!?:;])", r"\1", out).strip()
+    # closed before every mark but a trailing-off that runs straight into
+    # a word ("…ואז"), as cleanup.tidy_spacing leaves it
+    return re.sub(r"\s+(?![.\u2026]*\u2026[.\u2026]*[\w֐-׿])"
+                  r"([,.!?:;\u2026])", r"\1", out).strip()
 
 
 def is_rtl(text: str) -> bool:

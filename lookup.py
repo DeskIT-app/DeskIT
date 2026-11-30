@@ -288,10 +288,11 @@ def is_word_lookup(text: str) -> bool:
         one = tokens[0]
         if len(one) > 1 and one[0] in "([{" and one[-1] in ")]}":
             one = one[1:-1]
-        return bool(_WORD.fullmatch(one.rstrip(".,;:!?")))
+        # "…" too: a word lifted out of a dictation that trailed off
+        return bool(_WORD.fullmatch(one.rstrip(".,;:!?\u2026")))
     if not 2 <= len(tokens) <= 3:
         return False
-    if any(ch in s for ch in ".!?;:"):
+    if any(ch in s for ch in ".!?;:\u2026"):
         return False
     return all(_WORD.fullmatch(t) for t in tokens)
 

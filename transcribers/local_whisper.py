@@ -206,7 +206,9 @@ def _looped_seconds(words) -> float:
 
 
 # Whisper hallucinates confident text on silence; these are the stock
-# phrases it emits for an empty clip.
+# phrases it emits for an empty clip. Asked of the text with its marks
+# stripped from both ends, "…" (U+2026) among them: a "תודה…" is the same
+# stock phrase as a "תודה." (cleanup.ELLIPSIS, 2026-11-30).
 _HALLUCINATED_SILENCE = {
     "תודה", "תודה רבה", "תודה שצפיתם", "כתוביות", "בהצלחה",
     "thank you", "thanks for watching", "you",
@@ -1230,7 +1232,7 @@ class LocalWhisperTranscriber:
                 words, wav_bytes, segments, chosen, text,
                 lambda n: _text_keeping(segments, len(words) - n),
                 quiet=True)
-        if text.strip(" .,!?").lower() in _HALLUCINATED_SILENCE:
+        if text.strip(" .,!?\u2026").lower() in _HALLUCINATED_SILENCE:
             return ""
         if self._boilerplate:
             text, _removed = cleanup_mod.strip_trailing_boilerplate(
@@ -1485,7 +1487,7 @@ class LocalWhisperTranscriber:
         order — the loop cut, a stock phrase for silence, the boilerplate
         tail — with none of its log lines: asked before the checks run."""
         text = _LOOP_RUN.sub(" ", text)
-        if text.strip(" .,!?").lower() in _HALLUCINATED_SILENCE:
+        if text.strip(" .,!?\u2026").lower() in _HALLUCINATED_SILENCE:
             return ""
         if self._boilerplate:
             text, _removed = cleanup_mod.strip_trailing_boilerplate(
@@ -1538,7 +1540,7 @@ class LocalWhisperTranscriber:
             # a sentence reads as a word the user said; the warning above
             # is what carries the loss, not a piece of the loop.
             text = _LOOP_RUN.sub(" ", text)
-        if text.strip(" .,!?").lower() in _HALLUCINATED_SILENCE:
+        if text.strip(" .,!?\u2026").lower() in _HALLUCINATED_SILENCE:
             return Window(0.0, 0.0, "", words, [], warning)
         removed: list[str] = []
         if self._boilerplate:
