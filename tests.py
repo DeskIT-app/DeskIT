@@ -30754,6 +30754,58 @@ class _NoCorpus:
         return False
 
 
+def test_the_second_reading_never_proposes_undoing_the_products_name() -> None:
+    """The 1.0.9 review: the second reading's re-decodes carry no
+    vocabulary, so all three hear "דסקית" where the paste says "DeskIT"
+    (vocab.BUILT_IN). A model proposal "DeskIT" -> "דסקית" then has its
+    witnesses, passes validate, and an approval puts the Hebrew back in
+    the field and teaches nothing. read_one drops a change that undoes a
+    LIVE built-in pair — from the reader or the local repair, with or
+    without a prefix letter — and keeps everything else; a form the
+    person kept as heard is not live, so its proposal stands."""
+    import tempfile
+    import review as review_mod
+    heard = "פתחתי את דסקית ושלחתי לדסקית היום"
+    pasted = "פתחתי את DeskIT ושלחתי ל-DeskIT היום"
+    witnesses = _StudyTranscriber(wide=heard, general=heard, loose=heard)
+    reader = _ReviewReader([
+        {"before": "DeskIT", "after": "דסקית", "why": "כך נשמע"},
+        {"before": "ל-DeskIT", "after": "לדסקית", "why": "כך נשמע"}])
+    tmp = Path(tempfile.mkdtemp(prefix="review-name-"))
+    item = _StudyItem(tmp / "a.wav", {"text": pasted, "raw": heard})
+    v = vocab_mod.Vocab(tmp / "vocab.json")
+    assert v.apply(heard)[0] == pasted
+    keep = review_mod._live_built_in(v)
+    assert keep == list(vocab_mod.BUILT_IN), keep
+    # without the guard (the old read): both reversals pass validate
+    old = review_mod.read_one(item, witnesses, reader=reader, witness=2)
+    assert {c["after"] for c in old["changes"]} >= {"דסקית", "לדסקית"}, old["changes"]
+    got = review_mod.read_one(item, witnesses, reader=reader, witness=2, keep=keep)
+    assert [c["after"] for c in got["changes"]] == [], got["changes"]
+    assert got["proposed"] == pasted
+    # ...and from the local repair's sentence, the same
+    fixed = review_mod.read_one(
+        _StudyItem(tmp / "b.wav", {"text": pasted, "raw": heard}), witnesses,
+        reader=None, keep=keep, repair=lambda text: heard)
+    assert fixed["changes"] == [] and fixed["proposed"] == pasted, fixed["changes"]
+    # another change in the same reading stands
+    other = _ReviewReader([{"before": "DeskIT", "after": "דסקית", "why": "x"},
+                           {"before": "היום", "after": "היומם", "why": "x"}])
+    some = _StudyTranscriber(wide="פתחתי את דסקית ושלחתי לדסקית היומם",
+                             general="פתחתי את דסקית ושלחתי לדסקית היומם",
+                             loose=heard)
+    stays = review_mod.read_one(item, some, reader=other, witness=2, keep=keep)
+    assert [c["after"] for c in stays["changes"]] == ["היומם"], stays["changes"]
+    # a form the person kept as the decoder wrote it is not live: its
+    # proposal is not the app undoing itself
+    v.learn_from_edit("את DeskIT", "את דסקית", heard_in="את דסקית")
+    assert review_mod._live_built_in(v) == [("דסקיט", "DeskIT")]
+    back = review_mod.read_one(item, witnesses, reader=reader, witness=2,
+                               keep=review_mod._live_built_in(v))
+    assert "דסקית" in [c["after"] for c in back["changes"]], back["changes"]
+    assert review_mod._live_built_in(None) == []
+
+
 def test_the_second_reading_waits_out_a_grace_after_the_paste() -> None:
     """The 2026-11-09 audit, dictation-speed F7: the reading began within
     one 0.2 s poll of the paste, and its first decode (beam 8, the whole

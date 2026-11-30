@@ -189,6 +189,23 @@ def _kept(entry: dict) -> bool:
             == str(entry.get("meant", "")).strip().lower())
 
 
+def undoes_built_in(before: str, after: str,
+                    pairs: tuple[tuple[str, str], ...] | list) -> str | None:
+    """The heard form of the built-in pair whose output `before` -> `after`
+    puts back the way the decoder wrote it ("DeskIT" -> "דסקית", or
+    "ל-DeskIT" -> "לדסקית", the same prefix on both sides), or None. One
+    word each side. Vocab._built_in_undone reads a person's correction
+    with it, and the second reading drops a proposal with it (review.py)."""
+    for b_heard, b_meant in pairs:
+        was = re.fullmatch(rf"({_PREFIX}{{0,3}})[\-־]?{re.escape(b_meant)}",
+                           before, re.IGNORECASE)
+        now = re.fullmatch(rf"({_PREFIX}{{0,3}})[\-־]?{re.escape(b_heard)}",
+                           after, re.IGNORECASE)
+        if was and now and was.group(1) == now.group(1):
+            return b_heard
+    return None
+
+
 def family(heard: str, meant: str) -> str:
     """The A/B split of the module docstring, decided from one pair.
 
@@ -769,16 +786,30 @@ class Vocab:
         Only when the decoder really wrote that form, prefix and all."""
         out: dict[tuple[str, str], str] = {}
         for heard, meant in pairs:
-            for b_heard, b_meant in self.built_in:
-                was = re.fullmatch(rf"({_PREFIX}{{0,3}})[\-־]?{re.escape(b_meant)}",
-                                   heard, re.IGNORECASE)
-                now = re.fullmatch(rf"({_PREFIX}{{0,3}})[\-־]?{re.escape(b_heard)}",
-                                   meant, re.IGNORECASE)
-                if was and now and was.group(1) == now.group(1) \
-                        and _matcher(b_heard, b_meant)[0].search(heard_in):
-                    out[(heard, meant)] = b_heard
-                    break
+            said = undoes_built_in(heard, meant, self.built_in)
+            if said is not None and _matcher(
+                    said, dict(self.built_in)[said])[0].search(heard_in):
+                out[(heard, meant)] = said
         return out
+
+    def live_built_in(self) -> list[tuple[str, str]]:
+        """The product's own pairs apply() uses right now: every one but
+        those a person's own pair for the same heard form overrides (one
+        meaning something else, a kept pair included). A ready pair that
+        agrees fires in its own name; one that is not ready yet leaves
+        the built-in pair working."""
+        mine = {str(c.get("heard", "")).strip().lower(): c
+                for c in self.corrections
+                if int(c.get("hits", 1)) > 0 and c.get("heard")}
+        live = []
+        for heard, meant in self.built_in:
+            own = mine.get(heard.lower())
+            if own is None or (
+                    int(own.get("hits", 1)) < self.replace_after_hits
+                    and str(own.get("meant", "")).strip().lower()
+                    == meant.lower()):
+                live.append((heard, meant))
+        return live
 
     def learn_auto(self, heard: str, meant: str, source: str,
                    glossary_only: bool = False) -> dict | None:
@@ -982,16 +1013,8 @@ class Vocab:
         ready = [c for c in self.corrections
                  if int(c.get("hits", 1)) >= self.replace_after_hits
                  and c.get("heard") and not _kept(c)]
-        mine = {str(c.get("heard", "")).strip().lower(): c
-                for c in self.corrections
-                if int(c.get("hits", 1)) > 0 and c.get("heard")}
-        for heard, meant in self.built_in:
-            own = mine.get(heard.lower())
-            if own is None or (
-                    int(own.get("hits", 1)) < self.replace_after_hits
-                    and str(own.get("meant", "")).strip().lower()
-                    == meant.lower()):
-                ready.append({"heard": heard, "meant": meant})
+        ready += [{"heard": heard, "meant": meant}
+                  for heard, meant in self.live_built_in()]
         if not ready:
             return text, []
         applied: list[str] = []
