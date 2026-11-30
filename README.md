@@ -5,8 +5,8 @@
 **הכתבה בעברית לחלונות שנשארת במחשב שלך.** ה־Win+H שעברית מעולם לא קיבלה.
 
 מחזיקים מקש, מדברים, משחררים — הטקסט העברי מופיע אצל הסמן, בכל חלון. התמלול רץ על
-המחשב שלך עם המודל העברי של ivrit.ai; שום דבר ממה שאתה אומר לא יוצא מהמחשב
-בלי שתאשר קודם, ואפשר לראות כל בקשה. קוד פתוח, Apache-2.0, חינם.
+המחשב שלך עם המודל העברי של ivrit.ai. הקול שלך נשאר במחשב הזה, אלא אם תוסיף אותו לדיווח על בעיה.
+התחברות שולחת את פרטי החשבון שלך; הסנכרון שולח את ההגדרות שלך. מילים שנלמדו, מה שאמרת ומפתחות ענן מסונכרנים נעולים, למכשירים שלך בלבד. כל דבר אחר שלך יוצא רק כשאתה מפעיל אותו בעצמך. אפשר לראות כל בקשה. קוד פתוח, Apache-2.0, חינם.
 
 ## להתקין
 
@@ -48,8 +48,8 @@
 **Hebrew dictation for Windows that stays on your PC.** The Win+H that Hebrew never got.
 
 Hold a key, speak, release — the Hebrew text lands at your cursor in any window.
-Transcription runs on your machine with ivrit.ai's Hebrew model; nothing you say leaves your
-PC unless you say yes first, and every request can be seen. Open source, Apache-2.0, free.
+Transcription runs on your machine with ivrit.ai's Hebrew model. Your voice stays on this PC, unless you add it to a problem report.
+Signing in sends your account details; the sync sends your settings. Learned words, what you said and cloud keys sync locked, for your devices only. Anything else of yours leaves only when you turn it on yourself. Every request can be seen. Open source, Apache-2.0, free.
 
 ## Install
 

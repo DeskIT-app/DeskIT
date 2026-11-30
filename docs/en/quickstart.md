@@ -18,6 +18,6 @@ title: Quick start
 5. **Dictate.** Click into any text field, hold the key, speak, release. The Hebrew text is
    pasted at the cursor.
 
-Nothing you say leaves your PC unless you say yes first — the **EVERY CONNECTION** card on
+Your voice stays on this PC, unless you add it to a problem report. Signing in sends your account details; the sync sends your settings. Learned words, what you said and cloud keys sync locked, for your devices only. Anything else of yours leaves only when you turn it on yourself. The **EVERY CONNECTION** card on
 **Settings > Privacy** lists every request, and [chapter 4](04-privacy) shows how to check for
 yourself.
