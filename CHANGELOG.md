@@ -18,6 +18,10 @@ DeskIT is the name in front. Windows' list of installed apps, the About line in 
 
 The name I type when I create an account is the name that is kept. Setup used to let me change the name while Google's sign-in page was open, and then quietly kept the first one. Now the name is held from the moment I press Continue with Google. If I close Google's page and come back, "Closed Google's page? Start again" under the button gives the name back to me, and the button works again without waiting three minutes. The same link is on "I have an account".
 
+DeskIT no longer adds a thank-you I never said. When I stopped talking and the recording ran on in silence, the speech model sometimes ended my text with a Hebrew "thank you very much", the way a subtitle file ends. DeskIT now recognises words the model squeezed into a few milliseconds over silence at the very end, and leaves them out. A thank-you I really say, out loud, stays. Every word it leaves out is noted in my transcript history, so nothing disappears unseen.
+
+DeskIT spells its own name. On a new install, saying "DeskIT" used to come out in Hebrew letters until I taught it. Now every install writes DeskIT from the first dictation. If I want the Hebrew spelling instead, I correct it once and it stays the way I said it.
+
 ## 1.0.8
 
 Getting the keyboard onto my phone is one page now. The QR code in Settings > Phone, the update note in the phone keyboard and the top of these notes open the keyboard's own page, with one Download button, instead of a release page where the file sat under thousands of words. The site's home page has a button for it too.
