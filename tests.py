@@ -2903,6 +2903,104 @@ def test_no_bidi_control_survives_a_transcript() -> None:
         assert "שפצי" in out, out
 
 
+def test_a_trailing_off_is_pasted_as_an_ellipsis() -> None:
+    """Where the speaker trails off mid-sentence and goes on, the decoder
+    writes "..." glued to the word, and tidy_spacing squeezed every run of
+    marks to its last one: a lone prefix letter was pasted as a stump
+    ("ש. בואו"), in 10 of the owner's last 50 dictations, 17 places, on
+    2026-11-30. On his word a run of three or more dots is pasted as one
+    "…" and the letter stays; every other run is tidied as it was. The
+    sentences are invented, in the shapes measured; then the stages after
+    the cleanup must read "…" exactly the way they read "."."""
+    import cleanup
+    import polish
+    import punctuate
+    import review as review_mod
+    from transcribers.local_whisper import LocalWhisperTranscriber
+
+    E = cleanup.ELLIPSIS
+    assert E == "\u2026"
+    kept = {
+        # a lone prefix letter, a whole word, one before a comma-word
+        "אמרתי לו ש... בואו נראה מה יוצא": f"אמרתי לו ש{E} בואו נראה מה יוצא",
+        "צריך ל... לבדוק את הקובץ": f"צריך ל{E} לבדוק את הקובץ",
+        "כתבתי את הפונקציה... אז, מה עושים":
+            f"כתבתי את הפונקציה{E} אז, מה עושים",
+        # two in one dictation, English, and one that ends the text
+        "זה ה... הקוד ש... עובד": f"זה ה{E} הקוד ש{E} עובד",
+        "I was thinking... maybe later": f"I was thinking{E} maybe later",
+        "ואז הוא אמר...": f"ואז הוא אמר{E}",
+        # four dots, spaced dots, the decoder's own "…", a space before it
+        "רגע.... ואז": f"רגע{E} ואז",
+        "רגע . . . ואז": f"רגע{E} ואז",
+        f"רגע {E} ואז": f"רגע{E} ואז",
+        f"רגע{E}. ואז": f"רגע{E} ואז",
+        # a dropped filler's comma never outvotes it; a ? or ! after it does
+        "ש... אה, בואו": f"ש{E} בואו",
+        "באמת?... לא": f"באמת{E} לא",
+        "באמת...? לא": "באמת? לא",
+        "באמת...! לא": "באמת! לא",
+    }
+    same = {
+        # everything else as it always was: a full stop, two dots (what a
+        # dropped filler leaves), the last of a mixed run, a closed space
+        "סוף המשפט.": "סוף המשפט.",
+        "שלום.. מה": "שלום. מה",
+        "שלום. אה. מה": "שלום. מה",
+        "כן,. לא": "כן. לא",
+        "כן., לא": "כן, לא",
+        "שלום . מה": "שלום. מה",
+        "מה?! באמת": "מה! באמת",
+        "בשעה 3.30 בדיוק": "בשעה 3.30 בדיוק",
+        "תודה,": "תודה",
+    }
+    for raw, want in {**kept, **same}.items():
+        assert cleanup.clean(raw) == want, (raw, cleanup.clean(raw))
+
+    # the real transcriber's way out is the same cleanup
+    backend = LocalWhisperTranscriber.__new__(LocalWhisperTranscriber)
+    backend._fillers, backend._cleanup = cleanup.DEFAULT_FILLERS, True
+    backend._boilerplate = ()
+    for raw, want in {**kept, **same}.items():
+        assert backend.clean_text(raw) == want, raw
+    # the rolling join: a window cut right after a trailing-off, cleaned
+    # on its own (main.App._polish_window) and joined with a space, reads
+    # as the whole recording cleaned at once
+    assert (backend.clean_text("צריך ל...") + " "
+            + backend.clean_text("לבדוק את הקובץ")) == \
+        backend.clean_text("צריך ל... לבדוק את הקובץ")
+    # a stock phrase for silence is one whichever mark it ends on
+    for mark in (".", "...", E):
+        assert backend._left_by_checks(f"תודה רבה{mark}") == "", mark
+
+    # the stages after the cleanup read "…" as they read "."
+    text = f"אמרתי לו ש{E} בואו נראה"
+    assert vocab_mod.words(text) == vocab_mod.words(
+        text.replace(E, ".")) == ["אמרתי", "לו", "ש", "בואו", "נראה"]
+    assert polish._is_safe(text, text) == (True, "")
+    assert polish._keep_what_was_said(text, text, []) == (text, [])
+    # a reply that wrote the three dots back changed no word
+    assert polish._keep_what_was_said(
+        text, text.replace(E, "..."), [])[1] == []
+    assert punctuate.is_safe(text, text + ".") == (True, "")
+    v = _tmp_vocab(replace_after_hits=1)
+    v.learn("deplooy", "deploy")
+    for mark in (".", E):
+        assert v.apply(f"תעשה deplooy{mark} ואז")[0] == \
+            f"תעשה deploy{mark} ואז", mark
+        # a restart is not collapsed across either mark
+        again = f"תוסיף את{mark} את הקובץ"
+        assert cleanup.collapse_repeats(again) == again, mark
+        # the second reading drops an invented tail and keeps the mark it
+        # ended on, glued to the last word that stays
+        ended = f"שלחתי את זה תודה רבה{mark}"
+        drop = {"before": "תודה רבה", "after": "", "kind": "drop",
+                "span": [3, 5], "why": "x"}
+        assert review_mod.apply_changes(ended, [drop]) == \
+            f"שלחתי את זה{mark}", (mark, review_mod.apply_changes(ended,
+                                                                  [drop]))
+
+
 class _StubDetector:
     def __init__(self, lang, prob):
         self.lang, self.prob = lang, prob

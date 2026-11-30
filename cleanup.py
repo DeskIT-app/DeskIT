@@ -263,10 +263,52 @@ def strip_bidi_controls(text: str) -> str:
     return BIDI_CONTROLS.sub("", text) if text else text
 
 
+# A TRAILING-OFF. Where the speaker stops in the middle of a sentence and
+# goes on, the decoder writes "..." glued to the last word ("ש... בואו").
+# tidy_spacing squeezed every run of marks to its last one, so the three
+# dots were pasted as a full stop and a lone prefix letter as a stump
+# ("ש. בואו"): 10 of the owner's last 50 dictations, in 17 places mid-
+# sentence, on 2026-11-30, 7 of them after a lone prefix letter. On his
+# word ("fix it so it is three dots") a run of three or more dots is
+# pasted as ONE "…" (U+2026), and the letter before it stays.
+#
+# Measured in the same 50 sidecars' `words` (the decoder's own tokens): 18
+# runs (the 17, and one that ended a dictation), every one exactly "..."
+# glued to its word; no "..", no "…", no spaced dots and no other mark
+# beside them. So two dots do not count: a doubled full stop is what a
+# dropped filler leaves ("שלום. אה. מה" -> "שלום.. מה") and it stays a
+# full stop, as it always was. Spaced dots count, because the line that
+# closes the spaces before a mark already read ". . ." as one run of three.
+# A "…" the decoder writes itself is the same mark and is tidied the same
+# way. One at the very end of the text stays, as a full stop there always
+# did: nothing downstream reads a transcript's last character, and the
+# "..." placeholder at the cursor is erased by its own length before the
+# text goes in (injector.erase_units), so the two never meet.
+ELLIPSIS = "\u2026"
+_MARKS = ",.!?:;" + ELLIPSIS
+_SPACE_BEFORE_MARK = re.compile(rf"\s+([{_MARKS}])")
+_DOTS = re.compile(r"\.{3,}")
+_MARK_RUN = re.compile(rf"[{_MARKS}]{{2,}}")
+
+
+def _one_mark(run: str) -> str:
+    """The one mark a run of marks is pasted as: the last of them, as it
+    always was — except that a comma, a full stop, a colon or a semicolon
+    never outvotes a trailing-off in the same run. Those are what a
+    dropped filler leaves beside one ("ש... אה, בואו" reaches here as
+    "ש…, בואו"), and the last mark there was the same stump with a comma.
+    A question or exclamation mark after the dots still wins, as it did.
+    """
+    if ELLIPSIS in run:
+        return [ch for ch in run if ch in "?!" + ELLIPSIS][-1]
+    return run[-1]
+
+
 def tidy_spacing(text: str) -> str:
     text = re.sub(r"\s+", " ", text)
-    text = re.sub(r"\s+([,.!?:;])", r"\1", text)
-    text = re.sub(r"([,.!?:;]){2,}", r"\1", text)
+    text = _SPACE_BEFORE_MARK.sub(r"\1", text)
+    text = _DOTS.sub(ELLIPSIS, text)
+    text = _MARK_RUN.sub(lambda m: _one_mark(m.group(0)), text)
     return text.strip(" ,")
 
 
