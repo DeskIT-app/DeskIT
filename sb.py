@@ -1271,6 +1271,8 @@ def sign_in_google(open_browser=None, timeout_s: float = SIGNIN_TIMEOUT_S) -> di
             url = f"{base_url()}/auth/v1/authorize?{query}"
         _status["signin_url"] = url
         _status["busy"] = "waiting for the browser"
+        if _signin_gen[0] != gen:
+            raise AccountError(STOPPED_WORDS)   # stopped before the browser opened
         log.info("account: sign-in with Google started, listening on %s", redirect)
         if not opener(url):
             raise AccountError("the browser could not be opened")

@@ -59945,10 +59945,12 @@ def test_the_name_is_locked_while_google_is_open_and_start_again_frees_it():
     person = {"email": "person@example.com", "id": "x", "is_anonymous": False}
     signed, named, release = {"who": None}, [], threading.Event()
 
+    deaf = {"on": False}
+
     def sign_in_google():
         mine = sb._signin_gen[0]
         while not release.is_set():
-            if sb._signin_gen[0] != mine:
+            if sb._signin_gen[0] != mine and not deaf["on"]:
                 raise sb.AccountError(sb.STOPPED_WORDS)
             time.sleep(0.02)
         signed["who"] = dict(person)
@@ -59983,6 +59985,31 @@ def test_the_name_is_locked_while_google_is_open_and_start_again_frees_it():
             w._show_page()
             w._account_show("create")
             assert not w.restart_link.winfo_manager(), "Start again before any press"
+
+            # a stopped attempt that comes back with a person anyway (the
+            # code was already on its way): ignored, no name kept, idle
+            deaf["on"] = True
+            w.name_box.entry.insert(0, "Old")
+            w._name_typed()
+            w._sign_in()
+            w._restart_sign_in()
+            release.set()
+            settle(w, 1.0)
+            assert named == [] and w._account_state == "idle", (named, w._account_state)
+            assert w._account_step == "create", w._account_step
+            release.clear()
+            deaf["on"] = False
+            signed["who"] = None
+
+            # leaving the page while waiting is a Start again too
+            w._sign_in()
+            before = sb._signin_gen[0]
+            w._show_page()                              # drawn again (Back, Next)
+            settle(w, 0.5)
+            assert sb._signin_gen[0] == before + 1, "the redraw did not stop it"
+            assert w._account_state == "idle"
+            w._account_show("create")
+            w.name_box.entry.delete(0, "end")
             w.name_box.entry.insert(0, "Dana")
             w._name_typed()
             w._sign_in()

@@ -1516,6 +1516,16 @@ class Wizard:
         signed in opens on the signed card; a copy without a project
         says so and lets Next through."""
         self._head(WORDS["account.title"], WORDS["account.sub"])
+        if getattr(self, "_account_state", "idle") == "waiting":
+            # the page drawn again while Google's page is open (Back and
+            # Next, a road switch): the same as Start again, or the old
+            # listener would sign in under the name the field had then
+            try:
+                import sb
+                sb.stop_sign_in()
+            except Exception:                              # noqa: BLE001
+                pass
+            self._signin_attempt = getattr(self, "_signin_attempt", 0) + 1
         self._account_state = "idle"
         self._link_state = getattr(self, "_link_state", "idle")
         try:
@@ -1722,6 +1732,13 @@ class Wizard:
                 box.entry.configure(state="readonly", fg=ui.DIM)
             elif not on and str(box.entry.cget("state")) == "readonly":
                 box.entry.configure(state="normal", fg=getattr(box, "held_fg", ui.FG))
+        if on:
+            # a card rebuilt mid-wait (a road switch) says so as well
+            if self.signin is not None and self.signin.winfo_exists():
+                self.signin.enable(False)
+            line = getattr(self, "account_line", None)
+            if line is not None and line.winfo_exists():
+                line.configure(text=WORDS["account.waiting"], fg=ui.DIM)
         link = getattr(self, "restart_link", None)
         if link is None or not link.winfo_exists():
             return
@@ -2118,6 +2135,8 @@ class Wizard:
                 gone = self._signout_thread
                 if gone is not None and gone.is_alive():
                     gone.join(15)         # Not you? still revoking: after it
+                if attempt != self._signin_attempt:
+                    return                # Start again while it waited: no browser
                 who = sb.sign_in_google()
                 if attempt != self._signin_attempt:
                     return                # Start again left this one behind
@@ -2128,7 +2147,8 @@ class Wizard:
                         who["name"] = sb.set_name(kept) or who.get("name", "")
                     except Exception as e:                 # noqa: BLE001
                         log.info("setup: the name was not kept (%s)", e)
-                self._account_result = {"who": who, "attempt": attempt}
+                if attempt == self._signin_attempt:
+                    self._account_result = {"who": who, "attempt": attempt}
             except Exception as e:                         # noqa: BLE001
                 if attempt == self._signin_attempt:
                     self._account_result = {"error": str(e), "attempt": attempt}
@@ -2142,7 +2162,8 @@ class Wizard:
         if result is None:
             return
         if result.get("attempt") != getattr(self, "_signin_attempt", 0):
-            self._account_result = None      # an attempt Start again left behind
+            if self._account_result is result:
+                self._account_result = None  # an attempt Start again left behind
             return
         self._account_state = "idle"
         self._signin_waiting(False)
