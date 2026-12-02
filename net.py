@@ -240,9 +240,11 @@ class EgressRefused(Exception):
 
 class DownloadError(Exception):
     """``download()`` did not finish. ``reason`` is one word for the
-    code — offline, cancelled, refused, http, short, verify — and
+    code — offline, tls, cancelled, refused, http, short, verify — and
     str(e) is the line for the log. The part file is kept for every
-    reason but verify."""
+    reason but verify. ``tls`` is a server whose certificate could not
+    be checked (CertificateUnchecked): a failure with its retries, never
+    waited out like offline."""
 
     def __init__(self, reason: str, message: str):
         super().__init__(message)
@@ -262,6 +264,41 @@ class NetError(Exception):
     def __init__(self, reason: str):
         super().__init__(reason)
         self.reason = reason
+
+
+class CertificateUnchecked(NetError):
+    """The server was reached and TLS could not check its certificate: a
+    root this PC's store lacks (GitHub's Root E46, 2026-12-02), a clock far
+    off, a proxy that signs with a root of its own. It is NOT a lost
+    connection, and nothing may read it as one — a download that waited
+    it out as "offline" said "waiting for the connection" for ever while
+    the browser worked. ``host`` and ``verify`` (OpenSSL's own reason)
+    are the whole of it: never a URL, never a body."""
+
+    def __init__(self, host: str, verify: str):
+        super().__init__(f"the certificate of {host} could not be checked ({verify})")
+        self.host, self.verify = host, verify
+
+
+#: Hosts whose certificate failure has been said in app.log this run.
+_CERT_SAID: set[str] = set()
+
+
+def _no_answer(host: str, err: BaseException) -> NetError:
+    """The NetError for a connection that got no HTTP answer: a
+    CertificateUnchecked when TLS refused the server's certificate — said
+    ONCE per host at INFO, with the host and OpenSSL's reason — and a
+    plain NetError for everything else (no route, refused, timed out)."""
+    import ssl
+
+    if isinstance(err, ssl.SSLCertVerificationError):
+        verify = str(getattr(err, "verify_message", "") or "the chain did not verify")
+        if host not in _CERT_SAID:
+            _CERT_SAID.add(host)
+            log.info("net: the certificate of %s could not be checked (%s) — "
+                     "not a lost connection", host, verify)
+        return CertificateUnchecked(host, verify)
+    return NetError(str(err) or type(err).__name__)
 
 
 class SecretMissing(NetError):
@@ -479,7 +516,70 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect())
+# Every TLS connection this app OPENS verifies its server against ONE
+# context, built here and nowhere else: the requests below, the downloads
+# that ride on them, and the websocket. (The phone's door is the other
+# way round — a server context, pinned to the account's phones — and
+# keeps its own, `_door_context`.)
+#
+# Why it is not simply ssl.create_default_context() any more (2026-12-02,
+# the owner's installed 1.0.8): since 2026-11-29 github.com and
+# api.github.com present a leaf from "Sectigo Public Server Authentication
+# CA DV E36", which chains to "Sectigo Public Server Authentication Root
+# E46". His Windows ROOT store held Sectigo's R46 and USERTrust but not
+# E46, because Windows fetches such a root only on demand, when a
+# Windows-native client (CryptoAPI, Schannel) first needs it — and Python
+# reads a COPY of the store through OpenSSL, which never asks; Chrome and
+# Edge keep a root store of their own, so browsing GitHub fetched nothing
+# either. network.log: 9 of 9 `update-check` rows SSLCertVerificationError
+# from 11-29 on, and Groq, Supabase and Hugging Face (other roots) fine.
+# The same handshake verified against certifi's bundle.
+#
+# So: Windows' store FIRST (it carries a company's own roots, which a
+# work PC's proxy may sign with) and certifi's bundle on top (pinned in
+# requirements.lock: Mozilla's list, which ships the roots Windows only
+# fetches later). Built once, at the first connection that needs it, so
+# a process that never leaves (the hook's) never reads a certificate; an
+# SSLContext nothing changes after it is built is safe to share between
+# threads. No certifi (a build without it) is one INFO line and the
+# Windows store alone, which is exactly what every copy had before.
+
+_CLIENT_TLS = None
+_CLIENT_TLS_LOCK = threading.Lock()
+
+
+def client_context():
+    """The one client SSLContext: Windows' roots plus certifi's."""
+    global _CLIENT_TLS
+    ctx = _CLIENT_TLS
+    if ctx is not None:
+        return ctx
+    with _CLIENT_TLS_LOCK:
+        if _CLIENT_TLS is None:
+            import ssl
+
+            ctx = ssl.create_default_context()
+            try:
+                import certifi
+
+                ctx.load_verify_locations(cafile=certifi.where())
+            except Exception as e:                           # noqa: BLE001
+                log.info("net: certifi's roots are not here (%s); certificates are "
+                         "checked against Windows' store alone", type(e).__name__)
+            _CLIENT_TLS = ctx
+        return _CLIENT_TLS
+
+
+class _HTTPS(urllib.request.HTTPSHandler):
+    """urllib's HTTPS handler, verifying with `client_context()`, asked
+    for at the first https request rather than when this module loads."""
+
+    def https_open(self, req):
+        return self.do_open(http.client.HTTPSConnection, req,
+                            context=client_context())
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect(), _HTTPS())
 #: For 127.0.0.1, NO proxy of any kind (2026-11-09 audit, security-local
 #: 4). urllib's default ProxyHandler takes HTTP_PROXY or the registry's
 #: static ProxyServer, and Windows' `<local>` bypass covers only names
@@ -489,27 +589,30 @@ _OPENER = urllib.request.build_opener(_NoRedirect())
 #: 3.11.9). A request for this PC never needs anybody between; the
 #: remote hosts keep the system's proxy, which a work PC may need.
 _LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}),
-                                            _NoRedirect())
+                                            _NoRedirect(), _HTTPS())
 
 
 def _connect(method: str, url: str, headers: dict, body: bytes | None,
              timeout_s: float):
     """Open the socket. The one seam a test replaces: it returns the raw
     response (an ``HTTPError`` counts — a status is an answer) or raises
-    ``NetError`` for everything that never got one."""
+    ``NetError`` for everything that never got one — CertificateUnchecked
+    when it was the server's certificate (``_no_answer``)."""
     req = urllib.request.Request(url, data=body, headers=headers,
                                  method=method.upper())
-    local = (urllib.parse.urlsplit(url).hostname or "").lower() == LOOPBACK
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    local = host == LOOPBACK
     try:
         return (_LOCAL_OPENER if local else _OPENER).open(req, timeout=timeout_s)
     except urllib.error.HTTPError as e:
         return e
     except urllib.error.URLError as e:
         reason = e.reason
-        raise NetError(str(reason)) from (
-            reason if isinstance(reason, BaseException) else e)
+        if isinstance(reason, BaseException):
+            raise _no_answer(host, reason) from reason
+        raise NetError(str(reason)) from e
     except (OSError, http.client.HTTPException, socket.timeout) as e:
-        raise NetError(str(e) or type(e).__name__) from e
+        raise _no_answer(host, e) from e
 
 
 class Response:
@@ -657,11 +760,9 @@ WS_MAX_FRAME = 4 * 1024 * 1024
 def _ws_connect(host: str, port: int, timeout_s: float):
     """The TLS socket, connected — the one seam a test replaces with a
     socket of its own (the fake server sits on the other end)."""
-    import ssl
-
     raw = socket.create_connection((host, port), timeout=timeout_s)
     try:
-        return ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+        return client_context().wrap_socket(raw, server_hostname=host)
     except Exception:
         raw.close()
         raise
@@ -878,7 +979,7 @@ def websocket(url: str, purpose: str, *, headers: dict | None = None,
         sock = _ws_connect(host, port, timeout_s)
     except OSError as e:
         _record(host, purpose, 0, 0, type(e).__name__, None, consent)
-        raise NetError(str(e) or type(e).__name__) from e
+        raise _no_answer(host, e) from e
     try:
         sock.sendall(request_bytes)
         sock.settimeout(timeout_s)
@@ -1300,6 +1401,11 @@ def download(url: str, dest, purpose: str, *, size: int | None = None,
             r = open("GET", url, purpose, headers=headers, timeout_s=DOWNLOAD_TIMEOUT_S)
         except EgressRefused as err:
             raise DownloadError("refused", str(err)) from err
+        except CertificateUnchecked as err:
+            # the server answered: a failure with its retries, not a
+            # connection to wait for (downloads.Queue is patient only
+            # with "offline")
+            raise DownloadError("tls", f"{name}: {err}") from err
         except NetError as err:
             host = urllib.parse.urlsplit(url).hostname
             raise DownloadError("offline", f"no connection to {host}: {err}") from err

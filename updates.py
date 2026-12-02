@@ -117,8 +117,14 @@ _MAX_HOPS = 3
 
 class UpdateError(Exception):
     """Something the person is told about on the card: a checksum that did
-    not match, a download that broke. Never raised for a quiet failure
-    of the weekly check — those are one debug line."""
+    not match, a download that broke. A look that did not complete is
+    never raised to the caller: check() records why (`updates.last_error`)
+    and the Updates card says so. `status` is GitHub's answer when there
+    was one, so the reason can name it without the URL."""
+
+    def __init__(self, *args, status: int | None = None):
+        super().__init__(*args)
+        self.status = status
 
 
 @dataclass(frozen=True)
@@ -341,7 +347,7 @@ def _get_json(url: str) -> object:
         "GET", url, "update-check",
         headers={"Accept": "application/vnd.github+json"}, timeout_s=20)
     if status != 200:
-        raise UpdateError(f"HTTP {status} from {url.split('/repos/')[0]}")
+        raise UpdateError(f"HTTP {status} from {url.split('/repos/')[0]}", status=status)
     return json.loads(body.decode("utf-8"))
 
 
@@ -385,7 +391,7 @@ def _fetch(url: str, name: str) -> bytes:
                 raise UpdateError("a redirect with no Location")
             continue
         if status != 200:
-            raise UpdateError(f"HTTP {status} fetching {name}")
+            raise UpdateError(f"HTTP {status} fetching {name}", status=status)
         return body
     raise UpdateError(f"too many redirects fetching {name}")
 
@@ -402,14 +408,70 @@ def _fetch_feed(url: str, sig_url: str = "") -> Release:
     return Release.from_feed(body, sig)
 
 
+def _chain(e: BaseException) -> list[BaseException]:
+    """`e` and what it was raised from, outermost first: net.py raises
+    NetError FROM the error underneath, and that is the one with the
+    answer (an SSLCertVerificationError, a timeout)."""
+    seen: list[BaseException] = []
+    while e is not None and not any(e is s for s in seen):
+        seen.append(e)
+        under = e.__cause__
+        if under is None and not e.__suppress_context__:
+            under = e.__context__
+        e = under
+    return seen
+
+
+def why(e: BaseException) -> str:
+    """A look that did not complete, in a few plain words for the card
+    and the log: never a URL, never a body (D8). Read off the classes in
+    the chain, because this module may not import ssl (net.py's rule 1)."""
+    chain = _chain(e)
+    names = {type(x).__name__ for x in chain}
+    if any(isinstance(x, net.CertificateUnchecked) for x in chain) or \
+            names & {"SSLCertVerificationError", "CertificateError"}:
+        return "the certificate could not be checked"
+    if any(n.startswith("SSL") for n in names):
+        return "the secure connection failed"
+    status = next((x.status for x in chain if isinstance(x, UpdateError) and x.status), None)
+    if status:
+        return f"GitHub answered {status}"
+    if any(isinstance(x, net.EgressRefused) for x in chain):
+        return "DeskIT refused the connection on this PC"
+    if names & {"TimeoutError", "timeout"}:
+        return "GitHub did not answer in time"
+    if isinstance(e, (net.NetError, OSError)):
+        return "no connection"
+    return "GitHub's answer could not be read"
+
+
+def _classes(e: BaseException) -> str:
+    """The class names down the chain, for a log line: `NetError <-
+    SSLCertVerificationError`."""
+    return " <- ".join(dict.fromkeys(type(x).__name__ for x in _chain(e)))
+
+
+def _failed(e: BaseException) -> None:
+    """A look that did not complete: recorded for the card, one INFO line
+    with the reason and the class names (outermost, then what it was
+    raised from) — nothing a person said, no URL, no body."""
+    reason = why(e)
+    log.info("updates: could not look for a newer version: %s (%s)", reason, _classes(e))
+    _record(**{"updates.last_error": reason, "updates.last_error_at": _now_iso()})
+
+
 def check(*, force: bool = False, now: float | None = None) -> Release | None:
     """One look. Returns the newer release when there is one; None
-    otherwise. Quiet on every failure — one debug line — because the
-    next try is a week away and nothing the person can do about GitHub
-    being slow belongs on a card. No version is ever skipped by choice:
-    every copy is offered the same, latest one (the owner, 2026-09-21:
-    "everyone on the same version — we are not at the stage of letting
-    people choose")."""
+    otherwise. A look that does not complete keeps what the last one
+    knew, and says so: the reason goes to `updates.last_error` in
+    state.json and one INFO line to app.log, and the Updates card reads
+    "Could not look …" with the website beside it. Until 2026-12-02 it
+    was one debug line, and a copy whose every look failed (GitHub's new
+    certificate, 2026-11-29) read "Not looked yet" for good while Check
+    now seemed to do nothing. A look that completes clears both. No
+    version is ever skipped by choice: every copy is offered the same,
+    latest one (the owner, 2026-09-21: "everyone on the same version —
+    we are not at the stage of letting people choose")."""
     m = mode()
     if m in ("store", "off", "offline"):
         return None
@@ -421,10 +483,11 @@ def check(*, force: bool = False, now: float | None = None) -> Release | None:
         release = _fetch_feed(*urls) if urls else None
     except (UpdateError, net.NetError, net.EgressRefused, ValueError,
             OSError) as e:
-        log.debug("updates: the check did not complete (%s)", e)
+        _failed(e)
         return available()
     _record(**{"updates.last_check": _now_iso(),
-               "updates.latest_seen": release.version if release else ""})
+               "updates.latest_seen": release.version if release else "",
+               "updates.last_error": None, "updates.last_error_at": None})
     if release is None or not release.newer_than(version.VERSION):
         _remember(None)
         return None
@@ -446,8 +509,29 @@ def status() -> dict:
     rel = available()
     return {"mode": mode(), "last_check": str(state.get("updates.last_check") or ""),
             "latest_seen": str(state.get("updates.latest_seen") or ""),
+            "last_error": str(state.get("updates.last_error") or ""),
+            "last_error_at": str(state.get("updates.last_error_at") or ""),
             "available": rel, "running": version.VERSION,
             "winget_command": WINGET_COMMAND if paths.CHANNEL == "winget" else ""}
+
+
+def look_failed(s: dict | None = None) -> bool:
+    """Whether the last look did not complete — on a copy that looks at
+    all (the Store's, the switch off and Offline never do). What puts
+    Open the website on the Updates card in both desks."""
+    s = status() if s is None else s
+    return bool(s.get("last_error")) and s.get("mode") in ("github", "winget")
+
+
+def failed_line(s: dict | None = None) -> str:
+    """The card's sentence for a look that did not complete, or "" when
+    the last one did. Check now says it even when a release found
+    earlier is still on the card."""
+    s = status() if s is None else s
+    if not look_failed(s):
+        return ""
+    return (f"Could not look for a newer version ({s['last_error']}). "
+            f"Download the newest from the website.")
 
 
 def status_line() -> str:
@@ -466,12 +550,46 @@ def status_line() -> str:
         mb = rel.size / 1_048_576
         when = f", {rel.published[:10]}" if rel.published else ""
         return f"DeskIT {rel.version} is out ({mb:.0f} MB{when}) — you have {s['running']}"
+    failed = failed_line(s)
+    if failed:
+        return failed
     if s["last_check"]:
         return f"You have the newest version. Last looked {s['last_check'][:10]}."
     return "Not looked yet"
 
 
 # ---------------------------------------------------------- the download
+
+def install_why(e: BaseException, stage: str = "download") -> str:
+    """A download or an install that did not finish, in plain words for
+    the card: an UpdateError's own (they are written for the person), the
+    network's reason as `why` says it, and for this PC's own refusal — a
+    full disk, a file Windows would not start — what failed and the
+    system's word for it, never the path (it carries the user's name)."""
+    if isinstance(e, UpdateError):
+        return str(e)
+    chain = _chain(e)
+    names = {type(x).__name__ for x in chain}
+    if any(isinstance(x, (net.NetError, net.EgressRefused, ConnectionError)) for x in chain) \
+            or names & {"TimeoutError", "timeout"} or any(n.startswith("SSL") for n in names):
+        return f"the download stopped: {why(e)}"
+    if isinstance(e, OSError):
+        what = ("the installer could not be started" if stage == "install"
+                else "the installer could not be saved")
+        return f"{what} ({e.strerror or type(e).__name__})"
+    return f"the update stopped ({type(e).__name__})"
+
+
+def _install_failed(e: BaseException, stage: str) -> UpdateError:
+    """One INFO line for an update that did not install — the stage, the
+    plain reason, the class names; no URL, no path — and the UpdateError
+    every desk shows: the same one when it already was one, else one
+    carrying install_why's words (2026-12-02: the card said
+    "(DownloadError)" and app.log nothing)."""
+    words = install_why(e, stage)
+    log.info("updates: the update did not install (%s): %s (%s)", stage, words, _classes(e))
+    return e if isinstance(e, UpdateError) else UpdateError(words)
+
 
 def download(release: Release, on_progress=None, cancel=None,
              dest_dir: Path | None = None) -> Path:
@@ -480,7 +598,19 @@ def download(release: Release, on_progress=None, cancel=None,
     bytes; `cancel()` true stops it and removes the part file. A checksum
     mismatch deletes the file, logs both digests and raises UpdateError —
     nothing is executed. A release whose feed did not verify is refused
-    before a byte is asked for: its SHA-256 is only the release's word."""
+    before a byte is asked for: its SHA-256 is only the release's word.
+    Whatever stops it is logged once with its reason and raised as an
+    UpdateError in plain words (_install_failed)."""
+    try:
+        return _download(release, on_progress, cancel, dest_dir)
+    except UpdateError as e:
+        _install_failed(e, "download")
+        raise
+    except Exception as e:                                   # noqa: BLE001
+        raise _install_failed(e, "download") from e
+
+
+def _download(release: Release, on_progress, cancel, dest_dir: Path | None) -> Path:
     if not release.checked:
         raise UpdateError(UNCHECKED_WORDS)
     dest_dir = Path(dest_dir) if dest_dir else paths.TMP_DIR
@@ -555,7 +685,19 @@ def install(installer: Path, release: Release, quit_app=None) -> list[str]:
     checkout refuses: it updates with git, and an installer over it would
     be a second copy in the wrong place — and so does the stranger's copy
     of it (paths.STRANGER), whose installer would land on the real
-    install. The card, the download and its checksum run as they would."""
+    install. The card, the download and its checksum run as they would.
+    What stops it is logged once with its reason and raised as an
+    UpdateError in plain words, like download()."""
+    try:
+        return _install(installer, release, quit_app)
+    except UpdateError as e:
+        _install_failed(e, "install")
+        raise
+    except Exception as e:                                   # noqa: BLE001
+        raise _install_failed(e, "install") from e
+
+
+def _install(installer: Path, release: Release, quit_app) -> list[str]:
     if paths.DEVELOPER or paths.STRANGER:
         raise UpdateError("this is the checkout — it updates with git pull")
     if not release.checked:

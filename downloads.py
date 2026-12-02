@@ -265,14 +265,18 @@ class Queue:
                 self._tries += 1
                 # offline, or another downloader holding the part (Busy):
                 # worth waiting for, however long; anything else has
-                # len(RETRY_S) more tries before the queue gives up
+                # len(RETRY_S) more tries before the queue gives up — a
+                # certificate that could not be checked ("tls") among
+                # them: the server answered, and waiting it out as offline
+                # said "waiting for the connection" for ever (2026-12-02)
                 patient = word == "offline" or self.runs[kind].reason == Busy.reason
                 if not patient:
                     self._failures += 1
                 if self._failures > len(RETRY_S):
                     self.gave_up = True
-                    log.warning("downloads: %s failed %d times — the next start "
-                                "tries again", kind, self._failures)
+                    log.warning("downloads: %s failed %d times (%s: %s) — the next "
+                                "start tries again", kind, self._failures,
+                                self.runs[kind].reason, self.runs[kind].why)
                 else:
                     wait = RETRY_S[min(self._tries, len(RETRY_S)) - 1]
                     self._retry_at = now + wait
@@ -350,11 +354,17 @@ class Queue:
         return kind in self.runs and self.runs[kind].state != "done"
 
     def status(self) -> dict:
-        """For the app's status(): the desk draws its Home row from it."""
+        """For the app's status(): the desk draws its Home row from it.
+        `why` is the last stop's own line while the current part is failed
+        (waiting for its retry, or given up) — "" otherwise — so a desk can
+        say "the certificate of huggingface.co could not be checked"
+        instead of a percentage that does not move."""
         current = self.current
+        failed = current is not None and current.state == "failed"
         return {"state": self.state, "fraction": round(self.fraction, 3),
                 "here": self.here, "total": self.total,
                 "offline": self.offline,
+                "why": str(current.why or "")[:200] if failed else "",
                 "part": self.order[self.active] if current is not None else "",
                 "parts": {k: r.state for k, r in self.runs.items()}}
 

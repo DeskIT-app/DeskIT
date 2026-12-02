@@ -435,6 +435,10 @@ def let_it_through(status) -> str:
 class Place:
     """Settings, as data, and what its buttons do. One per window."""
 
+    #: The words of the last install that did not finish, on the Updates
+    #: card until the next Check now or install.
+    _update_failed = ""
+
     def __init__(self, send) -> None:
         self._send = send
         self._lock = threading.RLock()
@@ -763,7 +767,7 @@ class Place:
         now, the one way to a newer version, and the weekly switch."""
         import updates
         try:
-            line = self._update_line or updates.status_line()
+            line = self._update_line or self._update_failed or updates.status_line()
         except Exception:                                    # noqa: BLE001
             line = "Not looked yet"
         setting = self._find(sections, "privacy.update_check")
@@ -779,24 +783,29 @@ class Place:
 
     def _update_buttons(self) -> list[dict]:
         """dashboard._update_buttons: Check now always; with a newer
-        version known, the one way to it."""
+        version known, the one way to it; and Open the website whenever
+        the last look did not complete (updates.look_failed)."""
         import updates
         s = updates.status()
         rows = [{"label": "Check now", "do": "update.check"}]
+        site = {"label": "Open the website", "do": "update.site"}
         rel = s["available"]
         if rel is None or s["mode"] in ("store", "off", "offline"):
+            if updates.look_failed(s):
+                rows.append(site)
             return rows
         if not getattr(rel, "checked", False) and not s["winget_command"]:
             # the feed's signature did not verify (updates.py)
-            rows.append({"label": "Open the website", "do": "update.site"})
+            rows.append(site)
             return rows
         if self._too_old_for(rel):
             rows.append({"label": "Release notes", "do": "update.notes"})
-            return rows
-        if s["winget_command"]:
+        elif s["winget_command"]:
             rows.append({"label": "Copy the winget command", "do": "update.winget"})
         elif not paths.DEVELOPER:
             rows.append({"label": "Download and install", "do": "update.install"})
+        if updates.look_failed(s):
+            rows.append(site)
         return rows
 
     @staticmethod
@@ -1604,12 +1613,15 @@ class Place:
             return ""
         import updates
         self._update_busy = True
+        self._update_failed = ""
         self._update_line = "checking GitHub for a newer version…"
 
         def work() -> None:
             try:
                 updates.check(force=True)
-                line = updates.status_line()
+                # a look that did not complete says so, even with a
+                # release from an earlier look still on the card
+                line = updates.failed_line() or updates.status_line()
             except Exception as e:                           # noqa: BLE001
                 line = f"the check failed ({type(e).__name__})"
             with self._lock:
@@ -1645,11 +1657,16 @@ class Place:
                 self._update_line = "Installing… DeskIT will close and reopen"
                 updates.install(path, rel, quit_app=singleton.request_quit)
             except Exception as e:                           # noqa: BLE001
+                # updates logged it once with the reason; the card keeps
+                # the words until the next Check now or install
+                failed = f"The update did not finish: {updates.install_why(e)}"
                 with self._lock:
                     self._update_busy = False
                     self._update_line = ""
-                self._say(f"the update did not finish ({type(e).__name__})")
+                    self._update_failed = failed
+                self._say(failed)
 
+        self._update_failed = ""
         threading.Thread(target=work, daemon=True, name="update-install").start()
         return self._update_line
 
