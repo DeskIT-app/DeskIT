@@ -1939,6 +1939,14 @@ def capture_dir(folder: str) -> Path:
 _SAVE_LOCK = threading.Lock()
 
 
+def _save_failure(e: BaseException) -> str:
+    """Why a save failed, short enough for the corner card: the OS's own
+    words for an OSError ("Access is denied", "The device is not ready"),
+    never the whole path, and the exception's type for anything else."""
+    words = getattr(e, "strerror", None) if isinstance(e, OSError) else None
+    return str(words or type(e).__name__).strip()[:60]
+
+
 def save_image(image, folder: str, when: float | None = None,
                kind: str = "shot") -> Path:
     """Write a picture and return where it went.
@@ -3582,6 +3590,12 @@ class ShotWindow:
         self.colour = tuple(_PEN["colour"])
         self.size = int(_PEN["size"])
         self.saved_path: Path | None = None
+        # why the first save failed, in the OS's own words ("" when it
+        # did not): the corner card says it beside "not saved"
+        self.save_error = ""
+        # whether the first save's copy really reached the clipboard: the
+        # corner card says "copied" from this, never from the setting alone
+        self.copied = False
         self.result: dict | None = None
         self.asked = False
 
@@ -4119,6 +4133,8 @@ class ShotWindow:
             # written, and the picture itself.
             self.result = {"box": self.box, "shape": self.path,
                            "path": self.saved_path,
+                           "save_error": self.save_error,
+                           "copied": self.copied,
                            "image": self.picture()}
             return self.close()
         self.phase = "edit"
@@ -4166,24 +4182,41 @@ class ShotWindow:
         capture is on the clipboard and on disk by the time the hand has
         left the mouse, and the editor is an OFFER, not a step you have to
         complete. Closing it with Esc loses nothing.
+
+        A SAVE THAT FAILS STILL COPIES (the 1.0.10 bug hunt, M4). It used
+        to return before the clipboard, and with the editor off the window
+        closed in the same breath: a folder on a removed drive, an offline
+        OneDrive or Windows' Controlled Folder Access left the capture on
+        neither the disk nor the clipboard. Now the clipboard is the one
+        place left, whatever `copy` says, and why the file did not happen
+        goes back with the result for the corner card to say.
         """
         image = self.picture()
+        self.save_error = ""
         if self.save:
             try:
                 self.saved_path = save_image(image, self.folder,
                                              kind=self.kind)
             except Exception as e:
                 log.exception("could not save the screenshot")
-                self.say(f"could not save: {e}", ttl_ms=6000)
-                return
+                self.save_error = _save_failure(e)
         copied = copy_image(image) if self.copy else False
-        where = self.saved_path.name if self.saved_path else "not saved"
-        self.say(f"{'copied · ' if copied else ''}{where}")
+        if self.save_error and not copied:
+            # the file did not happen: the clipboard is all that is left
+            copied = copy_image(image)
+        self.copied = bool(copied)
+        if self.save_error:
+            self.say(f"not saved: {self.save_error}"
+                     f"{' · copied' if copied else ''}", ttl_ms=6000)
+        else:
+            where = self.saved_path.name if self.saved_path else "not saved"
+            self.say(f"{'copied · ' if copied else ''}{where}")
         log.info("screenshot %d×%d %s%s", image.width, image.height,
                  f"saved to {self.saved_path}" if self.saved_path
-                 else "kept on the clipboard only",
+                 else (f"not saved ({self.save_error})" if self.save_error
+                       else "kept on the clipboard only"),
                  " and copied" if copied else "")
-        if self.on_saved is not None:
+        if self.on_saved is not None and (copied or not self.save_error):
             self.on_saved(self.saved_path)
 
     def picture(self):
@@ -6230,7 +6263,8 @@ class ShotToast:
     def __init__(self, image, box: tuple[int, int, int, int], *,
                  saved: Path | None = None, corner: str = "bottom-right",
                  seconds: int = 5, copied: bool = True,
-                 in_shots: bool = True, master=None, owned=()):
+                 in_shots: bool = True, master=None, owned=(),
+                 save_error: str = ""):
         import tkinter as tk
         self.tk = tk
         self.image = image
@@ -6239,6 +6273,8 @@ class ShotToast:
         self.corner = corner if corner in CORNERS else "bottom-right"
         self.seconds = max(1, int(seconds))
         self.copied = copied
+        # why the file was not written, when a save was tried and failed
+        self.save_error = str(save_error or "")[:60]
         # MAY THE NEXT SCREENSHOT SEE THIS CARD? The owner asked for yes
         # (2026-09-04): a card you cannot photograph is a card you cannot
         # show anybody, and the first thing he wanted to do with the new
@@ -6463,6 +6499,7 @@ class ShotToast:
         head = "Copied" if self.copied else "Captured"
         detail = f"{right - left} × {bottom - top}"
         detail += (f"   ·   {self.saved.name}" if self.saved is not None
+                   else f"   ·   not saved: {self.save_error}" if self.save_error
                    else "   ·   not saved")
         room = self.size[0] - TOAST_TEXT_X - 14
         bp_row(card, head, 11.5, INK, W_STRONG, TOAST_TEXT_X, 23, room=room)
@@ -6666,7 +6703,7 @@ class ShotCards:
 
     def add(self, image, box, *, saved=None, corner="bottom-right",
             seconds=5, copied=True, in_shots=True, full=None,
-            on_action=None) -> None:
+            on_action=None, save_error="") -> None:
         """Offer one capture. Called from OTHER THREADS.
 
         PLAIN DATA ONLY over this queue: a PIL image, a rectangle, a
@@ -6679,6 +6716,7 @@ class ShotCards:
         payload = {"image": image, "box": box, "saved": saved,
                    "corner": corner, "seconds": seconds, "copied": copied,
                    "in_shots": in_shots, "full": full,
+                   "save_error": save_error,
                    "on_action": on_action or self._on_action}
         self._q.put(payload)
         if full is not None:
@@ -6858,6 +6896,7 @@ class ShotCards:
                              seconds=payload["seconds"],
                              copied=payload["copied"],
                              in_shots=payload.get("in_shots", True),
+                             save_error=payload.get("save_error", ""),
                              master=root, owned=owned())
             card.full = payload["full"]
             card.on_action = payload["on_action"]
@@ -7949,9 +7988,11 @@ class Controller:
                      saved=result.get("path"),
                      corner=cfg.toast_corner,
                      seconds=cfg.toast_seconds,
-                     copied=cfg.copy_to_clipboard,
+                     copied=result.get("copied", cfg.copy_to_clipboard
+                                       or bool(result.get("save_error"))),
                      in_shots=getattr(cfg, "toast_in_shots", True),
                      full=full,
+                     save_error=result.get("save_error", ""),
                      on_action=lambda answer: self._card_action(
                          answer, full, result, cfg))
         except Exception:
@@ -8040,8 +8081,10 @@ class Controller:
                               saved=result.get("path"),
                               corner=cfg.toast_corner,
                               seconds=cfg.toast_seconds,
-                              copied=cfg.copy_to_clipboard,
-                              in_shots=getattr(cfg, "toast_in_shots", True))
+                              copied=result.get("copied", cfg.copy_to_clipboard
+                                                or bool(result.get("save_error"))),
+                              in_shots=getattr(cfg, "toast_in_shots", True),
+                              save_error=result.get("save_error", ""))
             action = toast.run()
             toast = None
             gc.collect()

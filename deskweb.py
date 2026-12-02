@@ -419,6 +419,48 @@ def _words_of(e: Exception) -> str:
 # ------------------------------------------------------------- the model
 
 
+def _thumb_uri(image) -> str:
+    """A picture as the small PNG data URI the report's preview shows."""
+    try:
+        import base64
+        import io
+        small = image.copy()
+        small.thumbnail((REPORT_THUMB_PX, REPORT_THUMB_PX))
+        buf = io.BytesIO()
+        small.save(buf, "PNG")
+        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    except Exception:                     # noqa: BLE001 — a thumbnail is a bonus
+        return ""
+
+
+def _verb(do) -> str:
+    """A press's name as app.log may print it: the desk's own verbs are
+    short dotted words, and anything else the page sent is not echoed."""
+    do = str(do)
+    return do if len(do) <= 40 and all(c.isascii() and (c.isalnum() or c in "._")
+                                       for c in do) else "a press"
+
+
+def failure_reason(e: BaseException) -> str:
+    """Why a press failed, for app.log: the exception's type, the OS's own
+    words and number for an OSError, and where it was raised. Never
+    str(e): a message can carry a word of his (a proposal's, a report's
+    line) or a whole path, and app.log quotes neither (D8)."""
+    parts = [type(e).__name__]
+    if isinstance(e, OSError):
+        number = getattr(e, "winerror", None) or e.errno
+        if number:
+            parts.append(f"error {number}")
+        if e.strerror:
+            parts.append(str(e.strerror)[:80])
+    tb = e.__traceback__
+    while tb is not None and tb.tb_next is not None:
+        tb = tb.tb_next
+    if tb is not None:
+        parts.append(f"at {Path(tb.tb_frame.f_code.co_filename).name}:{tb.tb_lineno}")
+    return ", ".join(parts)
+
+
 class Model:
     """Home, as data, and what its buttons do. One per window; the
     page's calls arrive on threads of their own, so every public method
@@ -450,6 +492,12 @@ class Model:
         #: the report sheet while it is up (report.open .. report.close):
         #: the screen as it was a moment before, in memory only
         self._report: dict | None = None
+        #: reports the report key left for their preview that this window
+        #: has put up (dashboard._previewed): once per report, and the
+        #: problems.json it last looked in, so a poll reads it only when
+        #: it changed
+        self._previewed: set[str] = set()
+        self._waiting_stamp = None
         #: the account lock's answers on Home: the recovery key just made
         #: (memory only, never logged, until Done), the field for typing
         #: one, and "Sign out of every PC?" asked on the changed-lock row
@@ -799,11 +847,19 @@ class Model:
             parts = dl.get("parts") or {}
             downloading = "model" in parts
             pct = int(round(float(dl.get("fraction") or 0) * 100))
+            why = " ".join(str(dl.get("why") or "").split())
+            if dl.get("offline"):
+                text = "Downloading app parts — waiting for the connection"
+            elif why:
+                # a part failed and waits for its retry (a certificate that
+                # could not be checked, say): its reason, not a % that stands
+                text = f"Downloading app parts — trying again: {why}"
+            else:
+                text = f"Downloading app parts — {pct}%"
             rows.append({
                 "id": "downloads", "kind": "hardware", "at": now, "tone": "q", "glyph": "chip",
                 "title": "This computer", "meta": "",
-                "text": (f"Downloading app parts — {pct}%" if not dl.get("offline")
-                         else "Downloading app parts — waiting for the connection"),
+                "text": text,
                 "rtl": False,
                 "note": ("Once, in the background. Dictation starts the moment the "
                          "Hebrew model lands." if parts.get("model") not in (None, "done")
@@ -1324,6 +1380,12 @@ class Model:
         encoded to JPEG on a thread of its own (350 ms of LANCZOS at
         4480x1440, which the sheet need not wait for); kept in this
         process's memory and written nowhere unless the report is sent."""
+        cur = self._report
+        if cur is not None and cur.get("item") and cur.get("stage") in ("waiting", "consent"):
+            # a report already filed is up (the key's, or this desk's at its
+            # consent): a new sheet over it would drop it unanswered, and
+            # _previewed means it would not come back in this window
+            return "a report is waiting for its answer on Home — Send or Keep it first"
         cfg, pcfg = self._problems_cfg()
         if pcfg is not None and not getattr(pcfg, "enabled", True):
             return "[problems] enabled is false — nothing is being reported or written"
@@ -1404,6 +1466,8 @@ class Model:
                 "off": "Sends only what you typed, with this copy's version and settings.",
                 "limit": int(problems.TEXT_MAX), "done": report.get("done"),
                 "preview": report.get("preview")}
+        if report["stage"] == "waiting":
+            view["item"] = str(report.get("item") or "")
         if report["stage"] == "consent":
             import consent_card as cc
             card = cc.card_for("report_upload")
@@ -1452,20 +1516,88 @@ class Model:
         for f in files:
             pieces.append({"what": REPORT_PIECES.get(str(f.get("name")), str(f.get("name"))),
                            "size": problem_card.size_word(int(f.get("bytes") or 0))})
-        thumb = ""
         image = (self._report or {}).get("image")
-        if toggles["shot"] and image is not None:
-            try:
-                import base64
-                import io
-                small = image.copy()
-                small.thumbnail((REPORT_THUMB_PX, REPORT_THUMB_PX))
-                buf = io.BytesIO()
-                small.save(buf, "PNG")
-                thumb = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
-            except Exception:             # noqa: BLE001 — a thumbnail is a bonus
-                thumb = ""
+        thumb = _thumb_uri(image) if toggles["shot"] and image is not None else ""
         return {"pieces": pieces, "row": text_row, "thumb": thumb}
+
+    @staticmethod
+    def _stored_preview(item: dict, attach: dict) -> dict:
+        """The same preview for a report that is already FILED (the report
+        key's, waiting): the pieces and the exact row from the stored row
+        and its toggles as he left them (problems.payload — what the
+        outbox gets), the pinned picture small."""
+        import problems
+        import problem_card
+        row, files = problems.payload(item, attach, app_dir=paths.DATA_DIR)
+        text_row = problems.preview_text(row)
+        pieces = [{"what": "What you typed, with this copy's version and settings",
+                   "size": problem_card.size_word(len(text_row.encode("utf-8")))}]
+        thumb = ""
+        for f in files:
+            name = str(f.get("name"))
+            pieces.append({"what": REPORT_PIECES.get(name, name),
+                           "size": problem_card.size_word(int(f.get("bytes") or 0))})
+            if name == "shot.jpg" and not thumb:
+                try:
+                    from PIL import Image
+                    with Image.open(str(f.get("path"))) as shot:
+                        thumb = _thumb_uri(shot.convert("RGB"))
+                except Exception:         # noqa: BLE001 — a thumbnail is a bonus
+                    thumb = ""
+        return {"pieces": pieces, "row": text_row, "thumb": thumb}
+
+    def _report_waiting(self) -> None:
+        """A report the report key left for its preview (main._problem_file:
+        Send ticked on the ctrl+alt+r card marks the row PREVIEW and opens
+        the desk; dashboard._preview_if_waiting). The app is another
+        process, so the row is the message: whenever problems.json changed
+        and no sheet is up, Home looks for the newest such row and puts the
+        sheet up on it at once — every piece and the exact row, then Send
+        or Keep on this PC, as the Tk desk's Preview does. Once per report
+        in this window: one he walks away from is kept on this PC (the Tk
+        rule: closing is keeping) and never comes back by itself.
+
+        Until 1.0.10 only the Tk desk looked, and the web desk every copy
+        opens did not, so a report the person had sent waited for ever
+        and never reached the outbox (the bug hunt, S1)."""
+        if self._report is not None:
+            return
+        import problems
+        path = paths.DATA_DIR / problems.STORE_NAME
+        try:
+            st = path.stat()
+            stamp = (st.st_size, st.st_mtime_ns)
+        except OSError:
+            return
+        if stamp == self._waiting_stamp:
+            return
+        try:
+            item = problems.awaiting_preview(problems.Store(path))
+        except Exception as e:            # noqa: BLE001 — a store being written
+            log.info("web desk: could not look for a report awaiting its preview: %s",
+                     type(e).__name__)
+            return
+        # stamped only after a read that worked: a store caught mid-write is
+        # looked at again on the next poll, not when problems.json next changes
+        self._waiting_stamp = stamp
+        ident = str((item or {}).get("id") or "")
+        if not ident or ident in self._previewed:
+            return
+        self._previewed.add(ident)
+        attach = item.get("attach") if isinstance(item.get("attach"), dict) \
+            else problems.attach_defaults(str(item.get("kind") or ""))
+        try:
+            preview = self._stored_preview(item, attach)
+        except Exception as e:            # noqa: BLE001
+            log.warning("web desk: report preview failed: %s", type(e).__name__)
+            preview = None
+        # the card asked for the gate before its box could be ticked; if it
+        # was withdrawn since, the sheet asks again, with the gate's words
+        stage = "waiting" if self._upload_allowed() else "consent"
+        self._report = {"stage": stage, "image": None, "jpeg": None, "last": None,
+                        "made": 0.0, "item": ident, "since": 0.0, "done": None,
+                        "preview": preview, "toggles": attach, "max_side": 0}
+        log.info("web desk: report %s is waiting for its preview — shown on Home", ident)
 
     def _report_send(self, arg) -> str:
         """[Send]: the report is FILED here first, always, exactly as the
@@ -1516,6 +1648,9 @@ class Model:
             return self._report_queue()
         store = problems.Store(paths.DATA_DIR / problems.STORE_NAME)
         problems.mark_preview(store, report["item"], toggles)
+        # this sheet's own question, not one the report key left: never
+        # put up again by _report_waiting
+        self._previewed.add(report["item"])
         report["stage"] = "consent"
         return ""
 
@@ -1575,7 +1710,13 @@ class Model:
         if do == "report.open":
             return self._report_open()
         if do in ("report.cancel", "report.close"):
-            # Cancel drops the picture unseen; Close is after the answer
+            # Cancel drops the picture unseen; Close is after the answer.
+            # A filed report still asking is KEPT: a preview walked away
+            # from must not turn into an upload (dashboard._report_preview)
+            if report is not None and report["stage"] in ("consent", "waiting"):
+                import problems
+                problems.keep_local(problems.Store(paths.DATA_DIR / problems.STORE_NAME),
+                                    report["item"])
             self._report = None
             return ""
         if report is None:
@@ -1598,8 +1739,20 @@ class Model:
             return ""
         if do == "report.send":
             return self._report_send(arg)
+        if do == "report.go":
+            # Send on a report the key filed: the gate was open, so the
+            # copy goes into the outbox now (dashboard's finish(True))
+            if report["stage"] != "waiting":
+                return "nothing is waiting for that answer"
+            if not self._upload_allowed():
+                # withdrawn in Settings > Privacy since the sheet went up:
+                # asked again at the press, as the desk's own Send does
+                report["stage"] = "consent"
+                return ""
+            return self._report_queue()
         if do in ("report.consent", "report.keep"):
-            if report["stage"] != "consent":
+            if report["stage"] not in ("consent", "waiting") \
+                    or (do == "report.consent" and report["stage"] != "consent"):
                 return "nothing is waiting for that answer"
             import problems
             if do == "report.keep":
@@ -1852,6 +2005,8 @@ class Model:
         keys = self._keys()
         # the app's word when it answers; sb.py's own when it does not
         locked = bool(self.status.get("locked")) if self.status else self._signed_out()
+        if not locked:
+            self._report_waiting()
         _cfg, pcfg = self._problems_cfg()
         return {
             "ok": True,
@@ -1882,7 +2037,13 @@ class Model:
         with self._lock:
             if self._log_stamp is None:   # a press before the first read
                 self._poll()
-            note = self._do(str(do), arg)
+            try:
+                note = self._do(str(do), arg)
+            except Exception as e:        # noqa: BLE001 — words, not a traceback
+                # Until 1.0.10 nothing reached app.log (the bug hunt, M1):
+                # the bridge answered the type and the log stayed empty
+                log.info("web desk: %s failed: %s", _verb(do), failure_reason(e))
+                note = f"that did not work ({type(e).__name__})"
             # whatever the press wrote is read again, whatever its stat says
             self._kept.clear()
             home = self._home()
@@ -2067,7 +2228,7 @@ class Model:
                 return f"could not do that ({type(e).__name__})"
             return "faster dictation is off — Settings > Dictation offers it again"
         if do in ("report.open", "report.cancel", "report.close", "report.preview",
-                  "report.send", "report.consent", "report.keep"):
+                  "report.send", "report.consent", "report.keep", "report.go"):
             return self._report_do(do, arg)
         if do in ("lock.copy", "lock.done", "lock.type", "lock.cancel", "lock.approve",
                   "lock.decline", "lock.same", "lock.recover", "lock.answer", "lock.restore",

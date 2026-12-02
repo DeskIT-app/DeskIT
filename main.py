@@ -6564,9 +6564,11 @@ class App:
                 injector.set_text(english)
                 keep_clipboard = True   # restoring would take it back away
                 beep("stop")
+                # D8: the English is his own words too — counted, never
+                # quoted (it is in transcripts.log, TRANSLATE-OUT)
                 log.warning("you moved to another window — the translation "
-                            "is on your clipboard, press %s to paste it: %s",
-                            self.cfg.paste_chord, english)
+                            "is on your clipboard, press %s to paste it "
+                            "(%d chars)", self.cfg.paste_chord, len(english))
                 return
 
             injector.paste_text(english, self.cfg.paste_chord,
@@ -6575,8 +6577,8 @@ class App:
             self._bump(translations=1)
             self._say(f"translated {len(text)} chars to {tcfg.target} in "
                       f"{latency:.1f} s via {backend}")
-            log.info("translated %d chars in %.1f s via %s: %s", len(english),
-                     latency, backend, english)
+            log.info("translated %d chars in %.1f s via %s", len(english),
+                     latency, backend)
         except injector.ClipboardBusyError as e:
             beep("error")
             log.error("paste failed: %s — the translation is in "

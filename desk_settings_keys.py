@@ -196,6 +196,9 @@ class Keys:
                 probe(name)
             except (kr.KeyRefused, UnicodeEncodeError) as e:
                 word, detail = "bad", type(e).__name__
+            except kr.KeyBusy as e:
+                # a 429 or a 5xx: the provider, not the key — kept
+                word, detail = "busy", str(e)[:40]
             except Exception as e:                           # noqa: BLE001
                 word, detail = "offline", type(e).__name__
             else:
@@ -226,8 +229,8 @@ class Keys:
             row["verdict"] = word
             if word == "ok":
                 self._lock_row(row, name, ("saved", "ok"))
-            elif word == "offline":
-                self._lock_row(row, name, ("offline", "warn"))
+            elif word in ("offline", "busy"):
+                self._lock_row(row, name, (word, "warn"))
             elif kept:
                 self._lock_row(row, name, ("refused.kept", "bad"))
             else:

@@ -59,12 +59,29 @@ WORDS = {
     "refused.kept": "{label} did not accept that key — the saved one is kept.",
     "offline": ("Could not reach {label} right now — the key is saved and is checked "
                 "the first time it is used."),
+    "busy": ("{label} is busy right now and did not check it — the key is saved and is "
+             "checked the first time it is used."),
     "failed": "Could not store the key: {error}",
 }
 
 
 class KeyRefused(Exception):
-    """The provider answered, and the answer was no (a 4xx): the key is wrong."""
+    """The provider answered, and the answer was no (400, 401, 403): the key
+    is wrong."""
+
+
+class KeyBusy(Exception):
+    """The provider answered, but it was too busy to say (429, 408, a 5xx):
+    the key is not the problem, so it is KEPT, like a check with no answer.
+    Until 1.0.10 a 429 counted as a refusal and a good key left the store
+    the moment the free tier's rate limit was hit (the bug hunt, M6)."""
+
+
+#: The answers that say the KEY is wrong. Every other 4xx is about the
+#: request or the road, never a reason to throw a key away.
+REFUSED = (400, 401, 403)
+#: The answers that say the provider is busy: the key is kept.
+BUSY = (408, 429)
 
 
 def looks_like_key(value: str) -> bool:
@@ -79,8 +96,9 @@ def looks_like_key(value: str) -> bool:
 
 def probe(name: str) -> int:
     """How many models the stored key can see — the one `key-test`
-    call. KeyRefused on a 4xx (the key itself), any other error for the
-    road (offline, a 5xx)."""
+    call. KeyRefused on 400/401/403 (the key itself), KeyBusy on a
+    429, a 408 or a 5xx (the provider, busy), any other error for the
+    road (offline)."""
     import net
     if name == "groq":
         status, _h, body = net.request(
@@ -90,8 +108,10 @@ def probe(name: str) -> int:
         status, _h, body = net.request(
             "GET", f"{net.GEMINI_BASE_URL}v1beta/models?pageSize=200", "key-test",
             secret="gemini", timeout_s=20)
-    if 400 <= status < 500:
+    if status in REFUSED:
         raise KeyRefused(f"HTTP {status}")
+    if status in BUSY or status >= 500:
+        raise KeyBusy(f"HTTP {status}")
     if status != 200:
         raise RuntimeError(f"HTTP {status}")
     data = json.loads(body.decode("utf-8"))
@@ -282,6 +302,8 @@ class KeyRow(tk.Frame):
                 probe_(self.name)
             except (KeyRefused, UnicodeEncodeError) as e:
                 self._answer = ("bad", str(e))
+            except KeyBusy as e:
+                self._answer = ("busy", str(e))
             except Exception as e:                           # noqa: BLE001
                 self._answer = ("offline", str(e)[:120])
             else:
@@ -319,8 +341,8 @@ class KeyRow(tk.Frame):
         self._replacing = False
         if word == "ok":
             self._lock(say=("saved", ui.GREEN))
-        elif word == "offline":
-            self._lock(say=("offline", ui.AMBER))
+        elif word in ("offline", "busy"):
+            self._lock(say=(word, ui.AMBER))
         elif kept:
             self._lock(say=("refused.kept", ui.RED))
         else:
