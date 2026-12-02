@@ -479,7 +479,70 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect())
+# Every TLS connection this app OPENS verifies its server against ONE
+# context, built here and nowhere else: the requests below, the downloads
+# that ride on them, and the websocket. (The phone's door is the other
+# way round — a server context, pinned to the account's phones — and
+# keeps its own, `_door_context`.)
+#
+# Why it is not simply ssl.create_default_context() any more (2026-12-02,
+# the owner's installed 1.0.8): since 2026-11-29 github.com and
+# api.github.com present a leaf from "Sectigo Public Server Authentication
+# CA DV E36", which chains to "Sectigo Public Server Authentication Root
+# E46". His Windows ROOT store held Sectigo's R46 and USERTrust but not
+# E46, because Windows fetches such a root only on demand, when a
+# Windows-native client (CryptoAPI, Schannel) first needs it — and Python
+# reads a COPY of the store through OpenSSL, which never asks; Chrome and
+# Edge keep a root store of their own, so browsing GitHub fetched nothing
+# either. network.log: 9 of 9 `update-check` rows SSLCertVerificationError
+# from 11-29 on, and Groq, Supabase and Hugging Face (other roots) fine.
+# The same handshake verified against certifi's bundle.
+#
+# So: Windows' store FIRST (it carries a company's own roots, which a
+# work PC's proxy may sign with) and certifi's bundle on top (pinned in
+# requirements.lock: Mozilla's list, which ships the roots Windows only
+# fetches later). Built once, at the first connection that needs it, so
+# a process that never leaves (the hook's) never reads a certificate; an
+# SSLContext nothing changes after it is built is safe to share between
+# threads. No certifi (a build without it) is one INFO line and the
+# Windows store alone, which is exactly what every copy had before.
+
+_CLIENT_TLS = None
+_CLIENT_TLS_LOCK = threading.Lock()
+
+
+def _client_context():
+    """The one client SSLContext: Windows' roots plus certifi's."""
+    global _CLIENT_TLS
+    ctx = _CLIENT_TLS
+    if ctx is not None:
+        return ctx
+    with _CLIENT_TLS_LOCK:
+        if _CLIENT_TLS is None:
+            import ssl
+
+            ctx = ssl.create_default_context()
+            try:
+                import certifi
+
+                ctx.load_verify_locations(cafile=certifi.where())
+            except Exception as e:                           # noqa: BLE001
+                log.info("net: certifi's roots are not here (%s); certificates are "
+                         "checked against Windows' store alone", type(e).__name__)
+            _CLIENT_TLS = ctx
+        return _CLIENT_TLS
+
+
+class _HTTPS(urllib.request.HTTPSHandler):
+    """urllib's HTTPS handler, verifying with `_client_context()`, asked
+    for at the first https request rather than when this module loads."""
+
+    def https_open(self, req):
+        return self.do_open(http.client.HTTPSConnection, req,
+                            context=_client_context())
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect(), _HTTPS())
 #: For 127.0.0.1, NO proxy of any kind (2026-11-09 audit, security-local
 #: 4). urllib's default ProxyHandler takes HTTP_PROXY or the registry's
 #: static ProxyServer, and Windows' `<local>` bypass covers only names
@@ -489,7 +552,7 @@ _OPENER = urllib.request.build_opener(_NoRedirect())
 #: 3.11.9). A request for this PC never needs anybody between; the
 #: remote hosts keep the system's proxy, which a work PC may need.
 _LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}),
-                                            _NoRedirect())
+                                            _NoRedirect(), _HTTPS())
 
 
 def _connect(method: str, url: str, headers: dict, body: bytes | None,
@@ -657,11 +720,9 @@ WS_MAX_FRAME = 4 * 1024 * 1024
 def _ws_connect(host: str, port: int, timeout_s: float):
     """The TLS socket, connected — the one seam a test replaces with a
     socket of its own (the fake server sits on the other end)."""
-    import ssl
-
     raw = socket.create_connection((host, port), timeout=timeout_s)
     try:
-        return ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+        return _client_context().wrap_socket(raw, server_hostname=host)
     except Exception:
         raw.close()
         raise

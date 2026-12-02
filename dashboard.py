@@ -9231,24 +9231,31 @@ class Dashboard:
         everyone on the same version; we are not at the stage of letting
         people choose". The one release that cannot be installed
         straight (11.10, too old) keeps its notes link: that is the door
-        to the intermediate version, not a choice."""
+        to the intermediate version, not a choice. Open the website joins
+        them whenever the last look did not complete (updates.look_failed,
+        2026-12-02: GitHub's new certificate failed every look on a PC
+        without its root, and the card said nothing)."""
         s = updates.status()
         rows = [("Check now", self._update_check)]
+        site = ("Open the website", lambda: self._open_url(updates.WEBSITE))
         rel = s["available"]
         if rel is None or s["mode"] in ("store", "off", "offline"):
+            if updates.look_failed(s):
+                rows.append(site)
             return rows
         if not getattr(rel, "checked", False) and not s["winget_command"]:
-            rows.append(("Open the website", lambda: self._open_url(updates.WEBSITE)))
+            rows.append(site)
             return rows
         if self._too_old_for(rel):
             rows.append(("Release notes", lambda r=rel: self._open_url(r.notes_url)))
-            return rows
-        if s["winget_command"]:
+        elif s["winget_command"]:
             rows.append(("Copy the winget command",
                          lambda c=s["winget_command"]: self._copy_text(c)))
         elif not paths.DEVELOPER:
             rows.append(("Download and install",
                          lambda r=rel: self._update_install(r)))
+        if updates.look_failed(s):
+            rows.append(site)
         return rows
 
     @staticmethod
@@ -9291,7 +9298,10 @@ class Dashboard:
             except Exception as e:                       # noqa: BLE001
                 self._events.put(lambda: self._updates_say(f"the check failed ({e})"))
                 return
-            self._events.put(lambda: self._updates_say(updates.status_line()))
+            # a look that did not complete says so, even with a release
+            # from an earlier look still on the card
+            said = updates.failed_line() or updates.status_line()
+            self._events.put(lambda: self._updates_say(said))
             # The buttons are drawn with the card, not with the line: a
             # check that changed the answer either way — a version turned
             # up, or the one on the card is gone (the owner's Check now

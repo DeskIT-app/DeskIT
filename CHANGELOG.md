@@ -12,6 +12,10 @@ owner speaking ("on my first update", "I asked"), never "the owner" or
 "his" (his word, 2026-09-21, on reading 1.0.2's notes on GitHub).
 `test_the_release_notes_are_english_only` holds both rules.
 
+## 1.0.10
+
+DeskIT can look for updates again. At the end of November GitHub changed its certificate to one whose root many Windows PCs, mine included, only fetch when Windows' own programs ask for it, so DeskIT could not check it, and every look for a newer version failed in silence: Settings kept saying "Not looked yet" and Check now seemed to do nothing. DeskIT now carries the standard list of trusted roots beside the one Windows keeps, so the look works on every PC. And if a look ever fails again, for any reason, the Updates card in Settings says so in plain words, with a button to the website where the newest version is always one download away.
+
 ## 1.0.9
 
 DeskIT is the name in front. Windows' list of installed apps and the About line in Settings now say DeskIT, and security reports go to DeskIT's support address, deskit-support@googlegroups.com. My own name stays only where the law wants a person: in the licence and the small print of the privacy policy and the terms.

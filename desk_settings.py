@@ -779,24 +779,29 @@ class Place:
 
     def _update_buttons(self) -> list[dict]:
         """dashboard._update_buttons: Check now always; with a newer
-        version known, the one way to it."""
+        version known, the one way to it; and Open the website whenever
+        the last look did not complete (updates.look_failed)."""
         import updates
         s = updates.status()
         rows = [{"label": "Check now", "do": "update.check"}]
+        site = {"label": "Open the website", "do": "update.site"}
         rel = s["available"]
         if rel is None or s["mode"] in ("store", "off", "offline"):
+            if updates.look_failed(s):
+                rows.append(site)
             return rows
         if not getattr(rel, "checked", False) and not s["winget_command"]:
             # the feed's signature did not verify (updates.py)
-            rows.append({"label": "Open the website", "do": "update.site"})
+            rows.append(site)
             return rows
         if self._too_old_for(rel):
             rows.append({"label": "Release notes", "do": "update.notes"})
-            return rows
-        if s["winget_command"]:
+        elif s["winget_command"]:
             rows.append({"label": "Copy the winget command", "do": "update.winget"})
         elif not paths.DEVELOPER:
             rows.append({"label": "Download and install", "do": "update.install"})
+        if updates.look_failed(s):
+            rows.append(site)
         return rows
 
     @staticmethod
@@ -1609,7 +1614,9 @@ class Place:
         def work() -> None:
             try:
                 updates.check(force=True)
-                line = updates.status_line()
+                # a look that did not complete says so, even with a
+                # release from an earlier look still on the card
+                line = updates.failed_line() or updates.status_line()
             except Exception as e:                           # noqa: BLE001
                 line = f"the check failed ({type(e).__name__})"
             with self._lock:

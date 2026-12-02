@@ -41941,6 +41941,103 @@ def test_only_net_imports_transport():
     assert {"127.0.0.1", "api.groq.com", "generativelanguage.googleapis.com"} <= net_mod.ALLOWED_HOSTS
 
 
+def test_every_connection_out_trusts_windows_and_certifi():
+    """2026-12-02: github.com moved to a leaf under "Sectigo Public Server
+    Authentication Root E46", a root Windows fetches only when a native
+    client asks, so OpenSSL over the owner's ROOT store failed every
+    update look (9 of 9, SSLCertVerificationError) while certifi's bundle
+    verified it. The one client context net.py builds is Windows' store
+    PLUS certifi's: it trusts Root E46 and keeps every root Windows has
+    (a company's own among them); it is built once; both openers and the
+    websocket use it and nothing else in net.py makes a client context
+    (the phone door's server context is its own); no other module imports
+    certifi; without certifi it is one INFO line and Windows' store alone.
+    No network: the roots are read off the context."""
+    import ast
+    import inspect
+    import logging
+    import ssl
+    import urllib.request
+
+    import net as net_mod
+
+    ctx = net_mod._client_context()
+    assert ctx is net_mod._client_context(), "the client context is built again"
+    assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
+
+    def roots(c) -> set:
+        return {(r["subject"], r.get("serialNumber")) for r in c.get_ca_certs()}
+
+    names = {dict(part[0] for part in r["subject"]).get("commonName")
+             for r in ctx.get_ca_certs()}
+    assert "Sectigo Public Server Authentication Root E46" in names, \
+        "the context does not trust the root github.com chains to"
+    missing = roots(ssl.create_default_context()) - roots(ctx)
+    assert not missing, f"Windows' own roots are gone: {len(missing)}"
+
+    # both openers verify with it, and through no other HTTPS handler
+    for opener in (net_mod._OPENER, net_mod._LOCAL_OPENER):
+        https = [h for h in opener.handlers if isinstance(h, urllib.request.HTTPSHandler)]
+        assert len(https) == 1 and isinstance(https[0], net_mod._HTTPS), opener.handlers
+    handler = net_mod._HTTPS()
+    handler.do_open = lambda cls, req, **kw: kw
+    asked = handler.https_open(urllib.request.Request("https://api.github.com/"))
+    assert asked["context"] is ctx, asked
+    assert "_client_context().wrap_socket(" in inspect.getsource(net_mod._ws_connect)
+    # every client context in net.py is _client_context's; SSLContext only
+    # for the door
+    made: dict = {}
+    for fn in ast.walk(ast.parse((REPO / "net.py").read_text("utf-8"))):
+        if not isinstance(fn, ast.FunctionDef):
+            continue
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and \
+                    node.func.attr in ("create_default_context", "SSLContext",
+                                       "_create_unverified_context"):
+                made.setdefault(node.func.attr, set()).add(fn.name)
+    assert made == {"create_default_context": {"_client_context"},
+                    "SSLContext": {"_door_context"}}, made
+    # certifi is net.py's alone
+    bad = []
+    for py in sorted(REPO.glob("*.py")) + sorted((REPO / "transcribers").glob("*.py")):
+        if py.name == "net.py" or py.name.startswith("tests"):
+            continue
+        if re.search(r"^\s*(?:import|from)\s+certifi\b", py.read_text("utf-8"), re.M):
+            bad.append(py.name)
+    assert not bad, bad
+
+    # no certifi: one INFO line, Windows' store alone, built once
+    lines: list[str] = []
+
+    class _Catch(logging.Handler):
+        def emit(self, record):
+            if record.levelno == logging.INFO:
+                lines.append(record.getMessage())
+    catcher = _Catch()
+    app_log = logging.getLogger("app")
+    level = app_log.level
+    app_log.setLevel(logging.INFO)
+    app_log.addHandler(catcher)
+    saved = sys.modules.get("certifi")
+    sys.modules["certifi"] = None                  # `import certifi` raises
+    try:
+        with _patched(net_mod, "_CLIENT_TLS", None):
+            alone = net_mod._client_context()
+            assert alone is not ctx and alone is net_mod._client_context()
+            assert roots(alone) == roots(ssl.create_default_context())
+    finally:
+        if saved is None:
+            sys.modules.pop("certifi", None)
+        else:
+            sys.modules["certifi"] = saved
+        app_log.removeHandler(catcher)
+        app_log.setLevel(level)
+    said = [ln for ln in lines if "certifi" in ln]
+    assert len(said) == 1 and "Windows' store alone" in said[0], lines
+    assert "(ModuleNotFoundError)" in said[0] or "(ImportError)" in said[0], said
+    assert net_mod._client_context() is ctx
+
+
 def test_net_refuses_unlisted_host():
     """A request to a host outside ALLOWED_HOSTS raises EgressRefused
     before any socket is opened — the fake transport counts zero
@@ -49592,9 +49689,10 @@ def test_update_check_request_shape():
         with _patched(net_mod, "_connect", connect2):
             assert updates.check(force=True) is None and updates.available() is None
             assert stamps["updates.latest_seen"] == "0.1.0"
-        # a failed check is quiet and keeps what it knew
+        # a failed check keeps what it knew, and records why (2026-12-02)
         with _patched(net_mod, "_connect", lambda *a, **k: _FakeRaw(b"rate limited", 403)):
             assert updates.check(force=True) is None
+        assert stamps["updates.last_error"] == "GitHub answered 403", stamps
 
 
 def test_update_download_sha_match_runs_inno():
@@ -49856,8 +49954,8 @@ def test_a_missing_or_malformed_feed_signature_is_refused():
                             else:
                                 raise AssertionError("installed an unchecked release")
             assert spawned == [], spawned
-            # the listed .sig will not come down: a quiet failed look that
-            # keeps what it knew (the last unchecked one, from the cache)
+            # the listed .sig will not come down: a failed look that keeps
+            # what it knew (the last unchecked one, from the cache)
             connect, _seen = _github(feed, sig=404)
             stamps.clear()
             with _patched(net_mod, "_connect", connect), _patched(updates, "_last", {}):
@@ -49932,6 +50030,176 @@ def test_an_unchecked_update_says_so_on_the_web_desk():
             model.act("update.site")
             place._do_update_site(None)
     assert opened == [updates_mod.WEBSITE] * 2, opened
+
+
+class _CertRefused:
+    """The opener urllib would be on a PC without GitHub's root: every
+    open is the URLError an SSLCertVerificationError becomes, so net.py's
+    real _connect turns it into NetError FROM the ssl error."""
+
+    def __init__(self):
+        self.opened = 0
+
+    def open(self, req, timeout=None):
+        import ssl
+        import urllib.error
+        self.opened += 1
+        raise urllib.error.URLError(ssl.SSLCertVerificationError(
+            1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+               "unable to get issuer certificate (_ssl.c:1006)"))
+
+
+def test_a_failed_update_look_is_recorded_logged_and_said():
+    """2026-12-02: every look on the owner's 1.0.8 failed on GitHub's new
+    certificate, and the card said "Not looked yet" for good — one debug
+    line was all. A look that does not complete now records a plain
+    reason and when (state.json, never settings.toml), logs one INFO line
+    with the reason and the classes and nothing of the URL, and the card's
+    line says it could not look, with the website; the reason names
+    GitHub's answer, a timeout, no connection or an answer that would not
+    read. A look that completes clears both. A copy that never looked
+    still says "Not looked yet", and one whose check is off says so."""
+    import logging
+
+    import net as net_mod
+    import updates
+
+    lines: list[str] = []
+
+    class _Catch(logging.Handler):
+        def emit(self, record):
+            if record.levelno >= logging.INFO:
+                lines.append(record.getMessage())
+    catcher = _Catch()
+    app_log = logging.getLogger("app")
+    level = app_log.level
+    app_log.setLevel(logging.INFO)
+    app_log.addHandler(catcher)
+    stamps: dict = {}
+    refused = _CertRefused()
+    try:
+        with _patched(updates, "_state", lambda: dict(stamps)), \
+                _patched(updates, "_record", lambda **v: stamps.update(v)), \
+                _patched(updates, "_settings", lambda: config_mod.UpdatesConfig()), \
+                _patched(updates, "_last", {}), _patched(paths, "CHANNEL", "github"):
+            assert updates.status_line() == "Not looked yet"
+            assert not updates.look_failed() and updates.failed_line() == ""
+            with _patched(net_mod, "_OPENER", refused):
+                assert updates.check(force=True) is None
+            assert refused.opened == 1
+            row = [r for r in net_mod.rows() if r.purpose == "update-check"][-1]
+            assert (row.host, row.status) == ("api.github.com", "SSLCertVerificationError"), row
+            assert stamps["updates.last_error"] == "the certificate could not be checked", stamps
+            assert time.strptime(stamps["updates.last_error_at"], "%Y-%m-%dT%H:%M:%S")
+            assert "updates.last_check" not in stamps, "a failed look was stamped as a look"
+            said = [ln for ln in lines if ln.startswith("updates:")]
+            assert said == ["updates: could not look for a newer version: the certificate "
+                            "could not be checked (NetError <- SSLCertVerificationError)"], lines
+            assert not any("http" in ln or "github.com" in ln for ln in said), said
+            want = ("Could not look for a newer version (the certificate could not be "
+                    "checked). Download the newest from the website.")
+            assert updates.status_line() == want and updates.failed_line() == want
+            assert updates.look_failed()
+            # a check that is off, or the Store's, says that — not the failure
+            with _patched(paths, "CHANNEL", "store"):
+                assert not updates.look_failed() and "Microsoft Store" in updates.status_line()
+            # the other reasons, through the same wire
+            for answer, reason in (
+                    (lambda *a, **k: _FakeRaw(b"rate limited", 403), "GitHub answered 403"),
+                    (lambda *a, **k: _FakeRaw(b"<html>not json"), "GitHub's answer could not be read")):
+                with _patched(net_mod, "_connect", answer):
+                    assert updates.check(force=True) is None
+                assert stamps["updates.last_error"] == reason, (reason, stamps)
+            for under, reason in ((TimeoutError("timed out"), "GitHub did not answer in time"),
+                                  (ConnectionRefusedError(10061, "refused"), "no connection")):
+                try:
+                    raise net_mod.NetError(str(under)) from under
+                except net_mod.NetError as e:
+                    assert updates.why(e) == reason, (under, updates.why(e))
+            assert updates.why(net_mod.EgressRefused("x.example", "not listed", "update-check")) \
+                == "DeskIT refused the connection on this PC"
+            # a look that completes clears both, and the line is the look's
+            connect, _seen = _github(_feed_for(b"x", version="0.1.0"))
+            with _patched(net_mod, "_connect", connect):
+                assert updates.check(force=True) is None
+            assert stamps["updates.last_error"] is None and stamps["updates.last_error_at"] is None
+            assert stamps["updates.last_check"] and not updates.look_failed()
+            assert updates.status_line().startswith("You have the newest version"), \
+                updates.status_line()
+    finally:
+        app_log.removeHandler(catcher)
+        app_log.setLevel(level)
+    # the two keys are this machine's: state.json, never settings.toml, and
+    # None takes them out again
+    d, s, t = _layer_files()
+    try:
+        config_mod.save({"updates.last_error": "no connection",
+                         "updates.last_error_at": "2026-12-02T10:00:00"}, settings=s, state=t)
+        assert json.loads(t.read_text("utf-8")) == {
+            "updates.last_error": "no connection", "updates.last_error_at": "2026-12-02T10:00:00"}
+        assert not s.exists() or "last_error" not in s.read_text("utf-8")
+        config_mod.save({"updates.last_error": None, "updates.last_error_at": None},
+                        settings=s, state=t)
+        assert "last_error" not in t.read_text("utf-8")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_a_failed_update_look_puts_the_website_on_both_cards():
+    """The Updates card in both desks: Open the website beside Check now
+    whenever the last look did not complete — with nothing known, and
+    beside the way to a release an earlier look found — and not on a copy
+    whose check is off. The web desk's Check now, end to end on its own
+    scratch files with GitHub's certificate refused: the toast and the
+    card's line say it could not look, the website is on the card, and
+    state.json holds why."""
+    import dataclasses
+
+    import dashboard as dash
+    import desk_settings
+    import net as net_mod
+    import updates as updates_mod
+
+    rel = updates_mod.Release.parse(_feed_for(b"x" * 7))
+    failed = {"last_error": "the certificate could not be checked",
+              "last_error_at": "2026-12-02T10:00:00"}
+    tk_desk = dash.Dashboard.__new__(dash.Dashboard)
+    web = desk_settings.Place.__new__(desk_settings.Place)
+    for available, mode, extra, want in (
+            (None, "github", failed, ["update.check", "update.site"]),
+            (None, "github", {}, ["update.check"]),
+            (None, "off", failed, ["update.check"]),
+            (dataclasses.replace(rel, checked=True), "github", failed,
+             ["update.check", "update.install", "update.site"]),
+            (dataclasses.replace(rel, checked=True), "github", {},
+             ["update.check", "update.install"]),
+            (rel, "github", failed, ["update.check", "update.site"])):
+        status = {"available": available, "mode": mode, "running": "1.0.9",
+                  "winget_command": "", **extra}
+        with _patched(paths, "DEVELOPER", False), \
+                _patched(updates_mod, "status", lambda s=status: dict(s)):
+            card = [b["do"] for b in web._update_buttons()]
+            labels = [label for label, _c in dash.Dashboard._update_buttons(tk_desk)]
+        assert card == want, (mode, extra, card)
+        words = {"update.check": "Check now", "update.site": "Open the website",
+                 "update.install": "Download and install"}
+        assert labels == [words[w] for w in want], (mode, extra, labels)
+
+    with _web_settings() as (place, _asked, _doors, (_s, t)), _patched(updates_mod, "_last", {}), \
+            _patched(paths, "CHANNEL", "github"), _patched(net_mod, "_OPENER", _CertRefused()):
+        assert "update.site" not in [b["do"] for b in place._update_buttons()]
+        assert place._do_update_check(None).startswith("checking GitHub")
+        want = ("Could not look for a newer version (the certificate could not be "
+                "checked). Download the newest from the website.")
+        # the toast is said after the busy flag drops: wait for the words
+        assert _until(lambda: place._note_text == want), place._note_text
+        assert not place._update_busy
+        card = place._card_updates([])
+        assert card["line"] == want and not card["fresh"] and not card["newer"], card
+        assert [b["do"] for b in card["buttons"]] == ["update.check", "update.site"], card
+        state = json.loads(t.read_text("utf-8"))
+        assert state["updates.last_error"] == "the certificate could not be checked", state
+        assert "updates.last_check" not in state, state
 
 
 def test_the_release_signer_is_the_owners_alone():
@@ -50128,6 +50396,28 @@ def test_the_app_tab_carries_the_updates_row():
                         board._events.get_nowait()()
                     time.sleep(0.02)
         assert shown == ["Settings"], "the card kept the button after the version went"
+        # A look that did not complete (2026-12-02, GitHub's new
+        # certificate): the line says so and the website is beside Check
+        # now; Check now's own answer says it too.
+        failed = {"updates.last_error": "the certificate could not be checked",
+                  "updates.last_error_at": "2026-12-02T10:00:00"}
+        want = ("Could not look for a newer version (the certificate could not be "
+                "checked). Download the newest from the website.")
+        said: list = []
+        with _patched(updates, "_last", {"release": None}), _patched(paths, "CHANNEL", "github"), \
+                _patched(updates, "_state", lambda: dict(failed)):
+            line, buttons = drawn()
+            assert line == want, line
+            assert buttons == ["Check now", "Open the website"], buttons
+            with _patched(updates, "check", lambda force=False: None), \
+                    _patched(board, "_note", said.append):
+                board._update_check()
+                t0 = time.time()
+                while len(said) < 2 and time.time() - t0 < 5:
+                    while not board._events.empty():
+                        board._events.get_nowait()()
+                    time.sleep(0.02)
+        assert said[-1:] == [want], said
 
 
 # ------------------------------------------- Gemini over REST (PR 12)
