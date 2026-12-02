@@ -847,11 +847,19 @@ class Model:
             parts = dl.get("parts") or {}
             downloading = "model" in parts
             pct = int(round(float(dl.get("fraction") or 0) * 100))
+            why = " ".join(str(dl.get("why") or "").split())
+            if dl.get("offline"):
+                text = "Downloading app parts — waiting for the connection"
+            elif why:
+                # a part failed and waits for its retry (a certificate that
+                # could not be checked, say): its reason, not a % that stands
+                text = f"Downloading app parts — trying again: {why}"
+            else:
+                text = f"Downloading app parts — {pct}%"
             rows.append({
                 "id": "downloads", "kind": "hardware", "at": now, "tone": "q", "glyph": "chip",
                 "title": "This computer", "meta": "",
-                "text": (f"Downloading app parts — {pct}%" if not dl.get("offline")
-                         else "Downloading app parts — waiting for the connection"),
+                "text": text,
                 "rtl": False,
                 "note": ("Once, in the background. Dictation starts the moment the "
                          "Hebrew model lands." if parts.get("model") not in (None, "done")
@@ -1372,6 +1380,12 @@ class Model:
         encoded to JPEG on a thread of its own (350 ms of LANCZOS at
         4480x1440, which the sheet need not wait for); kept in this
         process's memory and written nowhere unless the report is sent."""
+        cur = self._report
+        if cur is not None and cur.get("item") and cur.get("stage") in ("waiting", "consent"):
+            # a report already filed is up (the key's, or this desk's at its
+            # consent): a new sheet over it would drop it unanswered, and
+            # _previewed means it would not come back in this window
+            return "a report is waiting for its answer on Home — Send or Keep it first"
         cfg, pcfg = self._problems_cfg()
         if pcfg is not None and not getattr(pcfg, "enabled", True):
             return "[problems] enabled is false — nothing is being reported or written"
@@ -1557,13 +1571,15 @@ class Model:
             return
         if stamp == self._waiting_stamp:
             return
-        self._waiting_stamp = stamp
         try:
             item = problems.awaiting_preview(problems.Store(path))
         except Exception as e:            # noqa: BLE001 — a store being written
             log.info("web desk: could not look for a report awaiting its preview: %s",
                      type(e).__name__)
             return
+        # stamped only after a read that worked: a store caught mid-write is
+        # looked at again on the next poll, not when problems.json next changes
+        self._waiting_stamp = stamp
         ident = str((item or {}).get("id") or "")
         if not ident or ident in self._previewed:
             return
@@ -1728,6 +1744,11 @@ class Model:
             # copy goes into the outbox now (dashboard's finish(True))
             if report["stage"] != "waiting":
                 return "nothing is waiting for that answer"
+            if not self._upload_allowed():
+                # withdrawn in Settings > Privacy since the sheet went up:
+                # asked again at the press, as the desk's own Send does
+                report["stage"] = "consent"
+                return ""
             return self._report_queue()
         if do in ("report.consent", "report.keep"):
             if report["stage"] not in ("consent", "waiting") \

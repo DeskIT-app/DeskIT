@@ -66426,9 +66426,47 @@ def test_the_web_desk_puts_up_a_report_the_key_left_for_its_preview():
         got = model.act("report.keep")
         assert got["home"]["report"]["done"]["text"] == "Kept on this PC — nothing was sent."
         assert store.get(third)["sent"] == "" and not granted, store.get(third)
+
+        # (the 1.0.10 review) the gate withdrawn while the sheet is up:
+        # Send asks again at the press instead of queueing; and "Report a
+        # problem" pressed over a waiting sheet does not drop it unanswered
+        model.act("report.close")
+        model.gate["open"] = True
+        store, fourth = filed(model, data, "withdrawn while up", every)
+        assert model.home()["report"]["stage"] == "waiting"
+        assert "Send or Keep it first" in model.act("report.open")["note"]
+        assert model.home()["report"]["item"] == fourth, "the waiting sheet was replaced"
+        model.gate["open"] = False
+        got = model.act("report.go")
+        assert got["home"]["report"]["stage"] == "consent", got["home"]["report"]
+        assert store.get(fourth)["sent"] != problems.QUEUED and not list(
+            problems.outbox_dir(data).glob(f"*{fourth}*")), store.get(fourth)
+        model.act("report.keep")
     page = (REPO / "web" / "src" / "places" / "home.tsx").read_text("utf-8")
     assert 'stage === "waiting"' in page and 'act({ act: "report.go" })' in page
     assert 'if (stage === "consent" || stage === "waiting") return close("report.keep");' in page
+
+
+def test_the_web_desks_download_row_says_why_a_part_waits_for_its_retry():
+    """status()["downloads"]["why"] (downloads.Queue.status, 1.0.10) is the
+    failed part's own reason, a certificate that could not be checked say;
+    Home's row said a percentage that did not move instead (the 1.0.10
+    review). The reason while a part waits for its retry, the percentage
+    otherwise, and no connection still says so."""
+    with _web_report(allowed=True) as (model, _data, _asked, _granted):
+        dl = {"state": "waiting", "fraction": 0.3, "offline": False, "here": 0,
+              "total": 0, "part": "model", "parts": {"model": "failed"},
+              "why": "the certificate of  huggingface.co could not be checked"}
+        model.running, model.status = True, {"downloads": dl}
+
+        def text():
+            return next(r for r in model._hardware_rows() if r["id"] == "downloads")["text"]
+        assert text() == ("Downloading app parts — trying again: the certificate "
+                          "of huggingface.co could not be checked"), text()
+        dl.update(why="", state="running")
+        assert text() == "Downloading app parts — 30%", text()
+        dl.update(offline=True, why="anything")
+        assert text() == "Downloading app parts — waiting for the connection", text()
 
 
 def test_a_home_press_that_fails_is_in_app_log_with_its_reason_and_no_words():

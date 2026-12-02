@@ -3593,6 +3593,9 @@ class ShotWindow:
         # why the first save failed, in the OS's own words ("" when it
         # did not): the corner card says it beside "not saved"
         self.save_error = ""
+        # whether the first save's copy really reached the clipboard: the
+        # corner card says "copied" from this, never from the setting alone
+        self.copied = False
         self.result: dict | None = None
         self.asked = False
 
@@ -4131,6 +4134,7 @@ class ShotWindow:
             self.result = {"box": self.box, "shape": self.path,
                            "path": self.saved_path,
                            "save_error": self.save_error,
+                           "copied": self.copied,
                            "image": self.picture()}
             return self.close()
         self.phase = "edit"
@@ -4200,6 +4204,7 @@ class ShotWindow:
         if self.save_error and not copied:
             # the file did not happen: the clipboard is all that is left
             copied = copy_image(image)
+        self.copied = bool(copied)
         if self.save_error:
             self.say(f"not saved: {self.save_error}"
                      f"{' · copied' if copied else ''}", ttl_ms=6000)
@@ -7983,7 +7988,8 @@ class Controller:
                      saved=result.get("path"),
                      corner=cfg.toast_corner,
                      seconds=cfg.toast_seconds,
-                     copied=cfg.copy_to_clipboard or bool(result.get("save_error")),
+                     copied=result.get("copied", cfg.copy_to_clipboard
+                                       or bool(result.get("save_error"))),
                      in_shots=getattr(cfg, "toast_in_shots", True),
                      full=full,
                      save_error=result.get("save_error", ""),
@@ -8075,8 +8081,8 @@ class Controller:
                               saved=result.get("path"),
                               corner=cfg.toast_corner,
                               seconds=cfg.toast_seconds,
-                              copied=(cfg.copy_to_clipboard
-                                      or bool(result.get("save_error"))),
+                              copied=result.get("copied", cfg.copy_to_clipboard
+                                                or bool(result.get("save_error"))),
                               in_shots=getattr(cfg, "toast_in_shots", True),
                               save_error=result.get("save_error", ""))
             action = toast.run()
