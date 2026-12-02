@@ -314,9 +314,10 @@ class SetupConfig:
 class UpdatesConfig:
     """The weekly look at GitHub Releases (updates.py, plan 11.4). The
     switch itself is [privacy] update_check; this is the channel.
-    last_check, latest_seen and installed_version are state keys, never
-    settings. There is no skipped version: every copy is offered the
-    same, latest one (the owner, 2026-09-21)."""
+    last_check, latest_seen, installed_version, last_error and
+    last_error_at are state keys, never settings. There is no skipped
+    version: every copy is offered the same, latest one (the owner,
+    2026-09-21)."""
     channel: str = "stable"
 
 
@@ -3011,6 +3012,7 @@ STATE_KEYS: frozenset[str] = frozenset({
     "setup.done", "setup.tour", "setup.autostart",
     "config_version",
     "updates.last_check", "updates.latest_seen", "updates.installed_version",
+    "updates.last_error", "updates.last_error_at",
 })
 #: Whole families that are state: the machine facts hardware.py records,
 #: the account's ids and the sync cursors sb.py keeps (chapter 8).

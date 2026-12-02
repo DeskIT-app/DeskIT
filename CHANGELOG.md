@@ -14,6 +14,10 @@ owner speaking ("on my first update", "I asked"), never "the owner" or
 
 ## 1.0.10
 
+DeskIT can look for updates again. At the end of November GitHub changed its certificate to one whose root many Windows PCs, mine included, only fetch when Windows' own programs ask for it, so DeskIT could not check it, and every look for a newer version failed in silence: Settings kept saying "Not looked yet" and Check now seemed to do nothing. DeskIT now carries the standard list of trusted roots beside the one Windows keeps, so the look works on every PC. And if a look ever fails again, for any reason, the Updates card in Settings says so in plain words, with a button to the website where the newest version is always one download away. The same list now checks every connection DeskIT makes, and when a certificate cannot be checked DeskIT says that, instead of waiting for a connection I already have: the first sign-in says it on the account page, and the background download tries again a few times and then stops. An update that does not install now says why, too.
+
+If I am on 1.0.8 or 1.0.9, my copy cannot see this update: its own check is the part that was broken. I download the installer from the website once and run it over the copy I have. My settings, learned words and history stay. From 1.0.10 on, updates are found as before, and a check that fails says so.
+
 A problem I report with the report key now reaches the developer. When I ticked "Send" on the Ctrl+Alt+R card, DeskIT told me the preview was on the desk, but the desk never showed it, so the report stayed on my PC for ever. Now the desk opens on that report at once: everything that would leave my PC, then Send or Keep on this PC, and closing it keeps it here. A screenshot whose file cannot be saved, because the folder is on a drive that is gone or Windows blocks the write, is still copied, so I can paste it; the card under it says it was not saved and why. And a cloud key that works is no longer thrown away when Groq or Gemini is busy: a "too many requests" answer, or a server error, keeps the key and says the provider was busy. Only a real "this key is wrong" removes it.
 
 ## 1.0.9
