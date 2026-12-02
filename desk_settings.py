@@ -435,6 +435,10 @@ def let_it_through(status) -> str:
 class Place:
     """Settings, as data, and what its buttons do. One per window."""
 
+    #: The words of the last install that did not finish, on the Updates
+    #: card until the next Check now or install.
+    _update_failed = ""
+
     def __init__(self, send) -> None:
         self._send = send
         self._lock = threading.RLock()
@@ -763,7 +767,7 @@ class Place:
         now, the one way to a newer version, and the weekly switch."""
         import updates
         try:
-            line = self._update_line or updates.status_line()
+            line = self._update_line or self._update_failed or updates.status_line()
         except Exception:                                    # noqa: BLE001
             line = "Not looked yet"
         setting = self._find(sections, "privacy.update_check")
@@ -1609,6 +1613,7 @@ class Place:
             return ""
         import updates
         self._update_busy = True
+        self._update_failed = ""
         self._update_line = "checking GitHub for a newer version…"
 
         def work() -> None:
@@ -1652,11 +1657,16 @@ class Place:
                 self._update_line = "Installing… DeskIT will close and reopen"
                 updates.install(path, rel, quit_app=singleton.request_quit)
             except Exception as e:                           # noqa: BLE001
+                # updates logged it once with the reason; the card keeps
+                # the words until the next Check now or install
+                failed = f"The update did not finish: {updates.install_why(e)}"
                 with self._lock:
                     self._update_busy = False
                     self._update_line = ""
-                self._say(f"the update did not finish ({type(e).__name__})")
+                    self._update_failed = failed
+                self._say(failed)
 
+        self._update_failed = ""
         threading.Thread(target=work, daemon=True, name="update-install").start()
         return self._update_line
 

@@ -9330,7 +9330,9 @@ class Dashboard:
                     "Installing… DeskIT will close and reopen"))
                 updates.install(path, release, quit_app=singleton.request_quit)
             except Exception as e:                       # noqa: BLE001
-                self._events.put(lambda: self._updates_say(str(e)))
+                # updates logged it once with the reason
+                said = f"The update did not finish: {updates.install_why(e)}"
+                self._events.put(lambda: self._updates_say(said))
                 return
             self._events.put(lambda: self.root.after(1500, self.root.destroy))
         threading.Thread(target=work, daemon=True, name="update-install").start()

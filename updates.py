@@ -428,7 +428,8 @@ def why(e: BaseException) -> str:
     the chain, because this module may not import ssl (net.py's rule 1)."""
     chain = _chain(e)
     names = {type(x).__name__ for x in chain}
-    if names & {"SSLCertVerificationError", "CertificateError"}:
+    if any(isinstance(x, net.CertificateUnchecked) for x in chain) or \
+            names & {"SSLCertVerificationError", "CertificateError"}:
         return "the certificate could not be checked"
     if any(n.startswith("SSL") for n in names):
         return "the secure connection failed"
@@ -444,13 +445,18 @@ def why(e: BaseException) -> str:
     return "GitHub's answer could not be read"
 
 
+def _classes(e: BaseException) -> str:
+    """The class names down the chain, for a log line: `NetError <-
+    SSLCertVerificationError`."""
+    return " <- ".join(dict.fromkeys(type(x).__name__ for x in _chain(e)))
+
+
 def _failed(e: BaseException) -> None:
     """A look that did not complete: recorded for the card, one INFO line
     with the reason and the class names (outermost, then what it was
     raised from) — nothing a person said, no URL, no body."""
     reason = why(e)
-    classes = " <- ".join(dict.fromkeys(type(x).__name__ for x in _chain(e)))
-    log.info("updates: could not look for a newer version: %s (%s)", reason, classes)
+    log.info("updates: could not look for a newer version: %s (%s)", reason, _classes(e))
     _record(**{"updates.last_error": reason, "updates.last_error_at": _now_iso()})
 
 
@@ -554,6 +560,37 @@ def status_line() -> str:
 
 # ---------------------------------------------------------- the download
 
+def install_why(e: BaseException, stage: str = "download") -> str:
+    """A download or an install that did not finish, in plain words for
+    the card: an UpdateError's own (they are written for the person), the
+    network's reason as `why` says it, and for this PC's own refusal — a
+    full disk, a file Windows would not start — what failed and the
+    system's word for it, never the path (it carries the user's name)."""
+    if isinstance(e, UpdateError):
+        return str(e)
+    chain = _chain(e)
+    names = {type(x).__name__ for x in chain}
+    if any(isinstance(x, (net.NetError, net.EgressRefused, ConnectionError)) for x in chain) \
+            or names & {"TimeoutError", "timeout"} or any(n.startswith("SSL") for n in names):
+        return f"the download stopped: {why(e)}"
+    if isinstance(e, OSError):
+        what = ("the installer could not be started" if stage == "install"
+                else "the installer could not be saved")
+        return f"{what} ({e.strerror or type(e).__name__})"
+    return f"the update stopped ({type(e).__name__})"
+
+
+def _install_failed(e: BaseException, stage: str) -> UpdateError:
+    """One INFO line for an update that did not install — the stage, the
+    plain reason, the class names; no URL, no path — and the UpdateError
+    every desk shows: the same one when it already was one, else one
+    carrying install_why's words (2026-12-02: the card said
+    "(DownloadError)" and app.log nothing)."""
+    words = install_why(e, stage)
+    log.info("updates: the update did not install (%s): %s (%s)", stage, words, _classes(e))
+    return e if isinstance(e, UpdateError) else UpdateError(words)
+
+
 def download(release: Release, on_progress=None, cancel=None,
              dest_dir: Path | None = None) -> Path:
     """The installer into <tmp>\\DeskIT-Setup-<version>.exe.part, verified
@@ -561,7 +598,19 @@ def download(release: Release, on_progress=None, cancel=None,
     bytes; `cancel()` true stops it and removes the part file. A checksum
     mismatch deletes the file, logs both digests and raises UpdateError —
     nothing is executed. A release whose feed did not verify is refused
-    before a byte is asked for: its SHA-256 is only the release's word."""
+    before a byte is asked for: its SHA-256 is only the release's word.
+    Whatever stops it is logged once with its reason and raised as an
+    UpdateError in plain words (_install_failed)."""
+    try:
+        return _download(release, on_progress, cancel, dest_dir)
+    except UpdateError as e:
+        _install_failed(e, "download")
+        raise
+    except Exception as e:                                   # noqa: BLE001
+        raise _install_failed(e, "download") from e
+
+
+def _download(release: Release, on_progress, cancel, dest_dir: Path | None) -> Path:
     if not release.checked:
         raise UpdateError(UNCHECKED_WORDS)
     dest_dir = Path(dest_dir) if dest_dir else paths.TMP_DIR
@@ -636,7 +685,19 @@ def install(installer: Path, release: Release, quit_app=None) -> list[str]:
     checkout refuses: it updates with git, and an installer over it would
     be a second copy in the wrong place — and so does the stranger's copy
     of it (paths.STRANGER), whose installer would land on the real
-    install. The card, the download and its checksum run as they would."""
+    install. The card, the download and its checksum run as they would.
+    What stops it is logged once with its reason and raised as an
+    UpdateError in plain words, like download()."""
+    try:
+        return _install(installer, release, quit_app)
+    except UpdateError as e:
+        _install_failed(e, "install")
+        raise
+    except Exception as e:                                   # noqa: BLE001
+        raise _install_failed(e, "install") from e
+
+
+def _install(installer: Path, release: Release, quit_app) -> list[str]:
     if paths.DEVELOPER or paths.STRANGER:
         raise UpdateError("this is the checkout — it updates with git pull")
     if not release.checked:

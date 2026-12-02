@@ -240,9 +240,11 @@ class EgressRefused(Exception):
 
 class DownloadError(Exception):
     """``download()`` did not finish. ``reason`` is one word for the
-    code — offline, cancelled, refused, http, short, verify — and
+    code — offline, tls, cancelled, refused, http, short, verify — and
     str(e) is the line for the log. The part file is kept for every
-    reason but verify."""
+    reason but verify. ``tls`` is a server whose certificate could not
+    be checked (CertificateUnchecked): a failure with its retries, never
+    waited out like offline."""
 
     def __init__(self, reason: str, message: str):
         super().__init__(message)
@@ -262,6 +264,41 @@ class NetError(Exception):
     def __init__(self, reason: str):
         super().__init__(reason)
         self.reason = reason
+
+
+class CertificateUnchecked(NetError):
+    """The server was reached and TLS could not check its certificate: a
+    root this PC's store lacks (GitHub's Root E46, 2026-12-02), a clock far
+    off, a proxy that signs with a root of its own. It is NOT a lost
+    connection, and nothing may read it as one — a download that waited
+    it out as "offline" said "waiting for the connection" for ever while
+    the browser worked. ``host`` and ``verify`` (OpenSSL's own reason)
+    are the whole of it: never a URL, never a body."""
+
+    def __init__(self, host: str, verify: str):
+        super().__init__(f"the certificate of {host} could not be checked ({verify})")
+        self.host, self.verify = host, verify
+
+
+#: Hosts whose certificate failure has been said in app.log this run.
+_CERT_SAID: set[str] = set()
+
+
+def _no_answer(host: str, err: BaseException) -> NetError:
+    """The NetError for a connection that got no HTTP answer: a
+    CertificateUnchecked when TLS refused the server's certificate — said
+    ONCE per host at INFO, with the host and OpenSSL's reason — and a
+    plain NetError for everything else (no route, refused, timed out)."""
+    import ssl
+
+    if isinstance(err, ssl.SSLCertVerificationError):
+        verify = str(getattr(err, "verify_message", "") or "the chain did not verify")
+        if host not in _CERT_SAID:
+            _CERT_SAID.add(host)
+            log.info("net: the certificate of %s could not be checked (%s) — "
+                     "not a lost connection", host, verify)
+        return CertificateUnchecked(host, verify)
+    return NetError(str(err) or type(err).__name__)
 
 
 class SecretMissing(NetError):
@@ -511,7 +548,7 @@ _CLIENT_TLS = None
 _CLIENT_TLS_LOCK = threading.Lock()
 
 
-def _client_context():
+def client_context():
     """The one client SSLContext: Windows' roots plus certifi's."""
     global _CLIENT_TLS
     ctx = _CLIENT_TLS
@@ -534,12 +571,12 @@ def _client_context():
 
 
 class _HTTPS(urllib.request.HTTPSHandler):
-    """urllib's HTTPS handler, verifying with `_client_context()`, asked
+    """urllib's HTTPS handler, verifying with `client_context()`, asked
     for at the first https request rather than when this module loads."""
 
     def https_open(self, req):
         return self.do_open(http.client.HTTPSConnection, req,
-                            context=_client_context())
+                            context=client_context())
 
 
 _OPENER = urllib.request.build_opener(_NoRedirect(), _HTTPS())
@@ -559,20 +596,23 @@ def _connect(method: str, url: str, headers: dict, body: bytes | None,
              timeout_s: float):
     """Open the socket. The one seam a test replaces: it returns the raw
     response (an ``HTTPError`` counts — a status is an answer) or raises
-    ``NetError`` for everything that never got one."""
+    ``NetError`` for everything that never got one — CertificateUnchecked
+    when it was the server's certificate (``_no_answer``)."""
     req = urllib.request.Request(url, data=body, headers=headers,
                                  method=method.upper())
-    local = (urllib.parse.urlsplit(url).hostname or "").lower() == LOOPBACK
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    local = host == LOOPBACK
     try:
         return (_LOCAL_OPENER if local else _OPENER).open(req, timeout=timeout_s)
     except urllib.error.HTTPError as e:
         return e
     except urllib.error.URLError as e:
         reason = e.reason
-        raise NetError(str(reason)) from (
-            reason if isinstance(reason, BaseException) else e)
+        if isinstance(reason, BaseException):
+            raise _no_answer(host, reason) from reason
+        raise NetError(str(reason)) from e
     except (OSError, http.client.HTTPException, socket.timeout) as e:
-        raise NetError(str(e) or type(e).__name__) from e
+        raise _no_answer(host, e) from e
 
 
 class Response:
@@ -722,7 +762,7 @@ def _ws_connect(host: str, port: int, timeout_s: float):
     socket of its own (the fake server sits on the other end)."""
     raw = socket.create_connection((host, port), timeout=timeout_s)
     try:
-        return _client_context().wrap_socket(raw, server_hostname=host)
+        return client_context().wrap_socket(raw, server_hostname=host)
     except Exception:
         raw.close()
         raise
@@ -939,7 +979,7 @@ def websocket(url: str, purpose: str, *, headers: dict | None = None,
         sock = _ws_connect(host, port, timeout_s)
     except OSError as e:
         _record(host, purpose, 0, 0, type(e).__name__, None, consent)
-        raise NetError(str(e) or type(e).__name__) from e
+        raise _no_answer(host, e) from e
     try:
         sock.sendall(request_bytes)
         sock.settimeout(timeout_s)
@@ -1361,6 +1401,11 @@ def download(url: str, dest, purpose: str, *, size: int | None = None,
             r = open("GET", url, purpose, headers=headers, timeout_s=DOWNLOAD_TIMEOUT_S)
         except EgressRefused as err:
             raise DownloadError("refused", str(err)) from err
+        except CertificateUnchecked as err:
+            # the server answered: a failure with its retries, not a
+            # connection to wait for (downloads.Queue is patient only
+            # with "offline")
+            raise DownloadError("tls", f"{name}: {err}") from err
         except NetError as err:
             host = urllib.parse.urlsplit(url).hostname
             raise DownloadError("offline", f"no connection to {host}: {err}") from err
