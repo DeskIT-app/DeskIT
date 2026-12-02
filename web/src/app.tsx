@@ -140,6 +140,17 @@ export default function App() {
     setRoute(next);
   }, []);
 
+  // A report the report key left for its preview is drawn on Home: the
+  // desk goes there once per report, whatever place was up when it came.
+  const waitingShown = useRef("");
+  useEffect(() => {
+    const r = home?.report;
+    if (r?.stage === "waiting" && r.item && r.item !== waitingShown.current) {
+      waitingShown.current = r.item;
+      go("Home");
+    }
+  }, [home, go]);
+
   // One press of a desk button: it shows it was pressed, and the answer is
   // Home again — drawn the moment it lands.
   const act = useCallback((b: { act: string; arg?: unknown }): Promise<Acted | null> => {

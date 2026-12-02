@@ -13266,6 +13266,56 @@ def test_the_translate_key_does_not_pile_up_cues_either() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+
+def test_the_translate_key_keeps_the_english_out_of_app_log() -> None:
+    """D8: app.log never quotes his words, and the English the translate
+    key pasted is his words too — it went into the "translated" line and
+    into the moved-to-another-window warning (the 1.0.10 bug hunt, M5),
+    and from there into Copy diagnostics and every problem report. Counts
+    and the backend stay; the text is in transcripts.log, TRANSLATE-OUT."""
+    import logging
+    import shutil
+    import tempfile
+
+    import main as main_mod
+
+    tmp = Path(tempfile.mkdtemp(prefix="dictation-translate-log-"))
+    fake = _FakeInjector()
+    real_inj = main_mod.injector
+    played, restore = _cue_spy(main_mod)
+    lines = io.StringIO()
+    handler = logging.StreamHandler(lines)
+    applog = logging.getLogger("app")
+    level = applog.level
+    applog.addHandler(handler)
+    applog.setLevel(logging.DEBUG)
+    english = "the secret plan for tomorrow"
+
+    class _Translator:
+        def translate(self, text):
+            return english, "groq"
+
+    try:
+        main_mod.injector = fake
+        app = _worker_app(_Flaky(fail_times=0), tmp)
+        app._translator = _Translator()
+        fake.on_screen = "התוכנית הסודית למחר"
+        app._translate(fake.focus)                 # pasted where it was asked
+        app._translate(fake.focus + 1)             # he moved: the clipboard
+    finally:
+        applog.removeHandler(handler)
+        applog.setLevel(level)
+        restore()
+        main_mod.injector = real_inj
+        shutil.rmtree(tmp, ignore_errors=True)
+    assert ("paste", english) in fake.calls and ("clipboard", english) in fake.calls, fake.calls
+    said = lines.getvalue()
+    assert f"translated {len(english)} chars in " in said and " via groq" in said, said
+    assert f"is on your clipboard, press {app.cfg.paste_chord} to paste it ({len(english)} chars)" \
+        in said, said
+    assert "secret" not in said and "הסודית" not in said, said
+
+
 def test_one_edit_is_not_learned_twice() -> None:
     """Observed in app.log on 2026-08-14: the same correction learned at
     21:13:44 and again at 21:14:29 from ONE edit, because the app still
@@ -25284,6 +25334,61 @@ def test_a_capture_reaches_the_clipboard_even_when_it_reaches_no_disk(
         assert stub.saved_path.exists()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+
+def test_a_screenshot_whose_save_fails_is_still_copied_and_says_why() -> None:
+    """A save that failed RETURNED before the clipboard, and with the
+    editor off the window closed in the same breath: a folder on a removed
+    drive, an offline OneDrive or Controlled Folder Access cost the
+    capture both ways (the 1.0.10 bug hunt, M4). Now it is copied whatever
+    `copy` says, the editor's line says why, the result carries the
+    reason, and the corner card says "not saved: <why>"."""
+    import inspect
+
+    import capture as cap
+    from PIL import Image
+
+    copied = []
+
+    class _Stub:
+        folder = "Z:\\nowhere"
+        kind = "shot"
+        copy = False
+        save = True
+        saved_path = None
+        save_error = ""
+        on_saved = None
+
+        def __init__(self):
+            self.said = []
+
+        def picture(self):
+            return Image.new("RGB", (40, 30), (10, 20, 30))
+
+        def say(self, text, ttl_ms=0):
+            self.said.append(text)
+
+    def refused(image, folder, when=None, kind="shot"):
+        raise PermissionError(13, "Access is denied", "C:\\Users\\someone\\Pictures\\x.png")
+
+    with _patched(cap, "save_image", refused), \
+            _patched(cap, "copy_image", lambda image: copied.append(image.size) or True):
+        stub = _Stub()
+        cap.ShotWindow._first_save(stub)
+    assert copied == [(40, 30)], "a capture that reached no disk did not reach the clipboard"
+    assert stub.saved_path is None and stub.save_error == "Access is denied", stub.save_error
+    assert stub.said == ["not saved: Access is denied · copied"], stub.said
+    assert cap._save_failure(ValueError("C:\\x")) == "ValueError"
+    # ...and the reason travels to the corner card
+    window = inspect.getsource(cap.ShotWindow)
+    chose = window.split("def _chose(")[1].split("\n    def ")[0]
+    assert '"save_error": self.save_error' in chose
+    assert "save_error" in inspect.signature(cap.ShotCards.add).parameters
+    assert "save_error" in inspect.signature(cap.ShotToast.__init__).parameters
+    for flow in (cap.Controller._offer, cap.Controller._offer_alone):
+        assert 'save_error=result.get("save_error", "")' in inspect.getsource(flow), flow
+    assert 'not saved: {self.save_error}' in inspect.getsource(cap.ShotToast)
 
 
 def test_the_after_shot_settings_parse_and_are_bounded() -> None:
@@ -65669,6 +65774,125 @@ def test_the_web_desk_home_reports_a_problem_as_the_tk_desk_files_it():
         assert model.home()["report"] is None
 
 
+
+def test_the_web_desk_puts_up_a_report_the_key_left_for_its_preview():
+    """The report key with Send ticked (main._problem_file) files the
+    report, marks it PREVIEW and opens the desk. Only the Tk desk ever
+    looked for it (dashboard._preview_if_waiting), so on the web desk
+    every copy opens the report waited for ever and never reached the
+    outbox (the 1.0.10 bug hunt, S1). Home puts the sheet up on the
+    newest such row at its first read: every piece and the exact row
+    from the stored report and its toggles, then Send (the outbox and the
+    nudge) or Keep; walking away keeps it on this PC, once per report;
+    a gate withdrawn since the card asks again with its own words."""
+    import io as io_mod
+
+    import problems
+    from PIL import Image
+
+    def filed(model, data, text, attach):
+        cfg, _pcfg = model._problems_cfg()
+        buf = io_mod.BytesIO()
+        Image.new("RGB", (64, 48), (90, 40, 40)).save(buf, "JPEG")
+        item = problems.record(data, {"text": text, "where": "Chrome", "kind": "wrong"},
+                               cfg=cfg, last={"wav": str(data / "recent" / "20261024-101500.wav")},
+                               jpeg=buf.getvalue())
+        store = problems.Store(data / problems.STORE_NAME)
+        assert problems.mark_preview(store, item["id"], attach)
+        return store, item["id"]
+
+    every = {"shot": True, "recording": True, "transcript": True, "settings": True}
+    with _web_report(allowed=True) as (model, data, asked, granted):
+        assert model.home()["report"] is None
+        store, ident = filed(model, data, "הכפתור נתקע", every)
+        view = model.home()["report"]
+        assert view["stage"] == "waiting" and view["item"] == ident, view
+        whats = [p["what"] for p in view["preview"]["pieces"]]
+        assert "Your screen from a moment ago" in whats \
+            and "What you said — the sound" in whats, whats
+        assert '"text": "הכפתור נתקע"' in view["preview"]["row"], view["preview"]["row"]
+        assert view["preview"]["thumb"].startswith("data:image/png;base64,")
+        assert model.home()["report"]["stage"] == "waiting", "the next poll is the same sheet"
+        assert model.act("report.consent")["note"] == "nothing is waiting for that answer"
+        assert not list(problems.outbox_dir(data).glob("*.json")), "a copy before Send"
+        # Send: the outbox and the nudge, with the toggles as he left them
+        got = model.act("report.go")
+        assert got["home"]["report"]["stage"] == "sending", got["home"]["report"]
+        assert ("account", {"do": "nudge"}) in asked, asked
+        assert store.get(ident)["sent"] == problems.QUEUED, store.get(ident)
+        body = json.loads(next(problems.outbox_dir(data).glob("*.json")).read_text("utf-8"))
+        assert {a["name"] for a in body["attachments"]} == {"shot.jpg", "dictation.wav",
+                                                           "sidecar.json"}, body["attachments"]
+        assert granted == [], "a gate that was open is not granted again"
+        model.act("report.close")
+        assert model.home()["report"] is None
+
+        # walked away from: kept on this PC, and never put up again
+        words_only = {"shot": False, "recording": False, "transcript": False, "settings": True}
+        store, second = filed(model, data, "only the words", words_only)
+        view = model.home()["report"]
+        assert view["stage"] == "waiting" and view["item"] == second, view
+        assert [p["what"] for p in view["preview"]["pieces"]] == [
+            "What you typed, with this copy's version and settings"], view["preview"]
+        model.act("report.close")
+        assert store.get(second)["sent"] == "", store.get(second)
+        assert model.home()["report"] is None
+        problems.mark_preview(store, second, words_only)
+        assert model.home()["report"] is None, "the same report came back by itself"
+
+        # the gate withdrawn since the card: the sheet asks with its words
+        model.gate["open"] = False
+        store, third = filed(model, data, "asked again", every)
+        view = model.home()["report"]
+        assert view["stage"] == "consent" and view["consent"]["title"] == "Send problem reports?", view
+        assert model.act("report.go")["note"] == "nothing is waiting for that answer"
+        got = model.act("report.keep")
+        assert got["home"]["report"]["done"]["text"] == "Kept on this PC — nothing was sent."
+        assert store.get(third)["sent"] == "" and not granted, store.get(third)
+    page = (REPO / "web" / "src" / "places" / "home.tsx").read_text("utf-8")
+    assert 'stage === "waiting"' in page and 'act({ act: "report.go" })' in page
+    assert 'if (stage === "consent" || stage === "waiting") return close("report.keep");' in page
+
+
+def test_a_home_press_that_fails_is_in_app_log_with_its_reason_and_no_words():
+    """A Home button whose handler raised left app.log empty: the bridge
+    answered the exception's type to the page and nothing else (the 1.0.10
+    bug hunt, M1). Now the press is answered in words, and app.log has
+    the press, the type, the OS's own reason and where it was raised —
+    never the message, which can carry a word of his or a whole path (D8)."""
+    import logging
+
+    lines = io.StringIO()
+    handler = logging.StreamHandler(lines)
+    applog = logging.getLogger("app")
+    level = applog.level
+    applog.addHandler(handler)
+    applog.setLevel(logging.INFO)
+    try:
+        with _web_desk(_WEB_STATUS) as (model, _folder, _asked):
+            def denied(do, arg):
+                raise PermissionError(13, "Access is denied", "C:\\Users\\someone\\הכפתור.json")
+
+            model._do = denied
+            got = model.act("report.open")
+            assert got["note"] == "that did not work (PermissionError)", got["note"]
+            assert got["home"]["ok"] is True
+
+            def worded(do, arg):
+                raise ValueError("שלום עולם")
+
+            model._do = worded
+            assert model.act("x" * 80)["note"] == "that did not work (ValueError)"
+    finally:
+        applog.removeHandler(handler)
+        applog.setLevel(level)
+    said = lines.getvalue()
+    assert ("web desk: report.open failed: PermissionError, error 13, Access is denied, "
+            "at tests.py:") in said, said
+    assert "web desk: a press failed: ValueError, at tests.py:" in said, said
+    assert "someone" not in said and "הכפתור" not in said and "שלום" not in said, said
+
+
 def test_the_web_desk_home_answers_the_lock_on_its_rows():
     """The account lock's rows answer on Home (dashboard._waiting_lock,
     _lock_changed_rows, _lock_do): Approve and Not now only for a
@@ -67529,6 +67753,52 @@ def test_web_desk_settings_a_key_goes_once_into_the_store_and_never_back():
     finally:
         logging.getLogger("app").removeHandler(handler)
     assert "A1b2C3d4" not in lines.getvalue(), "the key reached the log"
+
+
+
+def test_a_busy_provider_keeps_a_good_key():
+    """The cloud-key check threw a good key away on HTTP 429: a free
+    tier's rate limit read as "did not accept this key", and the key left
+    the store (the 1.0.10 bug hunt, M6). Only 400, 401 and 403 say the key
+    is wrong; a 429, a 408 or a 5xx is the provider busy, and the key is
+    kept and said so — on the desk's Settings and on the wizard's row."""
+    import desk_settings_keys
+    import keyrow
+    import net
+    import secretstore
+
+    for status, raised in ((401, keyrow.KeyRefused), (403, keyrow.KeyRefused),
+                           (400, keyrow.KeyRefused), (429, keyrow.KeyBusy),
+                           (408, keyrow.KeyBusy), (500, keyrow.KeyBusy),
+                           (503, keyrow.KeyBusy), (404, RuntimeError)):
+        for name in ("groq", "gemini"):
+            with _patched(net, "request", lambda *a, s=status, **k: (s, {}, b"{}")):
+                try:
+                    keyrow.probe(name)
+                except Exception as e:             # noqa: BLE001
+                    assert type(e) is raised, (name, status, type(e).__name__)
+                else:
+                    raise AssertionError(f"{name}: HTTP {status} raised nothing")
+
+    settled, said = [], []
+
+    def busy(name):
+        raise keyrow.KeyBusy("HTTP 429")
+
+    with _patched(keyrow, "stored", lambda name: (True, "Windows Credential Manager (DeskIT.test/groq)")), \
+            _patched(secretstore, "trial_passed", lambda name: settled.append(("passed", name))), \
+            _patched(secretstore, "trial_failed", lambda name: settled.append(("failed", name)) or False):
+        keys = desk_settings_keys.Keys(say=said.append, probe=busy)
+        keys._check("groq")
+        assert _until(lambda: keys._rows.get("groq", {}).get("verdict") == "busy")
+    row = keys._rows["groq"]
+    assert settled == [("passed", "groq")], settled
+    assert row["state"] == "locked" and row["tone"] == "warn", row
+    assert row["say"].startswith("Groq is busy right now") and "the key is saved" in row["say"], row
+    assert "(" not in keyrow.WORDS["busy"] and "{detail}" not in keyrow.WORDS["busy"]
+    import inspect as inspect_mod
+    row_src = inspect_mod.getsource(keyrow.KeyRow)
+    assert 'except KeyBusy as e:' in row_src and 'elif word in ("offline", "busy"):' in row_src
 
 
 def test_web_desk_settings_network_screen_reads_the_log_and_hides_loopback():

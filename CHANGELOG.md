@@ -12,6 +12,10 @@ owner speaking ("on my first update", "I asked"), never "the owner" or
 "his" (his word, 2026-09-21, on reading 1.0.2's notes on GitHub).
 `test_the_release_notes_are_english_only` holds both rules.
 
+## 1.0.10
+
+A problem I report with the report key now reaches the developer. When I ticked "Send" on the Ctrl+Alt+R card, DeskIT told me the preview was on the desk, but the desk never showed it, so the report stayed on my PC for ever. Now the desk opens on that report at once: everything that would leave my PC, then Send or Keep on this PC, and closing it keeps it here. A screenshot whose file cannot be saved, because the folder is on a drive that is gone or Windows blocks the write, is still copied, so I can paste it; the card under it says it was not saved and why. And a cloud key that works is no longer thrown away when Groq or Gemini is busy: a "too many requests" answer, or a server error, keeps the key and says the provider was busy. Only a real "this key is wrong" removes it.
+
 ## 1.0.9
 
 DeskIT is the name in front. Windows' list of installed apps and the About line in Settings now say DeskIT, and security reports go to DeskIT's support address, deskit-support@googlegroups.com. My own name stays only where the law wants a person: in the licence and the small print of the privacy policy and the terms.

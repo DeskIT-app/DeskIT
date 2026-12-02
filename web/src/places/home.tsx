@@ -255,7 +255,7 @@ function ReportSheet({ view, holdKey }: { view: ReportView; holdKey: string }) {
   const away = useCallback(() => {
     if (details) return setDetails(false);
     if (stage === "write") return close("report.cancel");
-    if (stage === "consent") return close("report.keep");
+    if (stage === "consent" || stage === "waiting") return close("report.keep");
     return close("report.close");
   }, [details, stage, close]);
   useEffect(() => {
@@ -321,6 +321,39 @@ function ReportSheet({ view, holdKey }: { view: ReportView; holdKey: string }) {
             <div className={`btn primary wide${pressed === "report.consent:" ? " down" : ""}`}
                  onClick={() => act({ act: "report.consent" })}>
               <i className="ic">{IC.send}</i>Turn on and send
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  // A report the report key filed with Send ticked (dashboard.
+  // _report_preview): everything that would leave, then Send or Keep —
+  // and walking away keeps it on this PC.
+  if (stage === "waiting") {
+    const going = pressed.startsWith("report.go:");
+    return (
+      <>
+        <div className="scrim" onClick={away} />
+        <div className="sheet write tall glass">
+          <div className="sh-eb"><i className="ic">{IC.warning}</i>Report a problem</div>
+          <div className="ask small">This is everything that leaves your PC. Nothing else.</div>
+          <div className="said">Filed on this PC from the report key. It leaves only if you send it.</div>
+          {view.preview ? (
+            <>
+              <Pieces preview={view.preview} />
+              <div className="eyebrow rowhead">The row</div>
+              <pre className="row-json">{view.preview.row}</pre>
+            </>
+          ) : null}
+          <div className="sh-acts">
+            <div className={`btn wide${pressed === "report.keep:" ? " down" : ""}`} onClick={() => close("report.keep")}>
+              Keep on this PC
+            </div>
+            <div className={`btn primary wide${going ? " down" : ""}`}
+                 onClick={() => { if (!going) act({ act: "report.go" }); }}>
+              <i className="ic">{IC.send}</i>Send
             </div>
           </div>
         </div>
