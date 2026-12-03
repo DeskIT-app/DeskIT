@@ -27,14 +27,13 @@ huggingface.co; the **Network** place shows the refused host. This is the top is
 comparable app, which is why the download asks first, shows bytes, and resumes.
 
 **I have no NVIDIA card — does it work?**
-Yes, on the processor: transcription takes about as long as you spoke. Two ways to make it
-faster: a free Groq key with cloud transcription under **Settings > Privacy** (your audio
-leaves this PC to Groq under your key, and the consent card says so), or an NVIDIA card. AMD
-and Intel GPUs are planned.
+Yes, on the processor: transcription takes about as long as you spoke. Your voice never
+leaves this PC: there is no cloud transcription, and a cloud key adds text features only
+([chapter 5](05-cloud)). An NVIDIA card makes it faster; AMD and Intel GPUs are planned.
 
 **The dot stays amber ("transcribing…") for a long time.**
-See the previous answer. A card appears once when a transcription passes 10 seconds and
-offers the same two options.
+See the previous answer: on a PC without an NVIDIA card, that is the normal speed. With an
+NVIDIA card, **Settings > Dictation** says whether the card is doing the work.
 
 **Do I need Ollama?**
 No. Ollama is optional; without it the "On this computer" entries are hidden from the
