@@ -16,6 +16,7 @@ lang: he
 </div>
 <p class="meta"><bdi>Windows 10/11</bdi> · בלי סיסמת מנהל · <a href="https://github.com/DeskIT-app/DeskIT/releases/latest">הגרסה, ה־SHA-256 והסריקה</a></p>
 <p class="signing">חתימת קוד: עדיין אין, ולכן Windows מזהיר פעם אחת (<bdi>More info → Run anyway</bdi>) · <bdi><a href="https://github.com/DeskIT-app/DeskIT/blob/main/CODE_SIGNING_POLICY.md">Code signing policy</a></bdi></p>
+<p class="meta update-note">יש לך DeskIT 1.0.8 או 1.0.9? הגרסאות האלה לא מצליחות לבדוק עדכונים בעצמן, אז צריך להתקין פעם אחת ידנית: מורידים את ההתקנה מכאן ומריצים אותה. ההגדרות, המילים וההיסטוריה שלך נשמרים.</p>
 </div>
 <figure class="shot"><img src="img/03-corrections.png" alt="השולחן של DeskIT: מה שמחכה לתשובה שלך, והמילים שלמד לשמוע כמוך" width="1160" height="720"></figure>
 </section>
@@ -58,6 +59,7 @@ lang: he
 </div>
 <p class="meta">Windows 10/11 · no administrator password · <a href="https://github.com/DeskIT-app/DeskIT/releases/latest">version, SHA-256, scan</a></p>
 <p class="signing">Code signing: not yet, so Windows warns once (More info → Run anyway) · <a href="https://github.com/DeskIT-app/DeskIT/blob/main/CODE_SIGNING_POLICY.md">Code signing policy</a></p>
+<p class="meta update-note">Have DeskIT 1.0.8 or 1.0.9? Those versions cannot look for updates by themselves, so install once by hand: download the installer here and run it. Your settings, words and history are kept.</p>
 </div>
 <div class="cards cards-stack">
 <div class="glass"><span class="mk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/></svg></span><h3>Stays on your PC</h3><p>Transcription runs on your own machine with ivrit.ai's Hebrew model. Your voice stays on this PC, unless you add it to a problem report. Signing in sends your account details; the sync sends your settings. Learned words, what you said and cloud keys sync locked, for your devices only. Anything else of yours leaves only when you turn it on yourself.</p></div>
