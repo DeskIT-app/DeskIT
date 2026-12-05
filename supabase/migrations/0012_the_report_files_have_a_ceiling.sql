@@ -99,13 +99,15 @@
 -- words' push alone (1.0.6's sync_now catches a store's error and goes on
 -- with the others), and keeps every word in its own file.
 --
--- And the rows still there go, by the rule the app's own sweep applies
--- (more than a day old: 0010 says why a copy from before loses nothing by
--- it, since only a row marked `deleted` takes a word off its list): on the
--- live project 2 rows of 1 anonymous account last seen 2026-09-18 on a
--- pre-release build, whose copy will never run the sweep, so they would
--- have stayed readable for ever beside a privacy policy that says the
--- learned words are locked.
+-- The rows still there are NOT deleted here: on the live project 2 rows
+-- of 1 anonymous account (the owner's, last seen 2026-09-18 on a
+-- pre-release build) whose copy will never run the app's sweep, so they
+-- stay readable beside a privacy policy that says the learned words are
+-- locked. Deleting them is the owner's decision, by hand, with the app's
+-- own rule if he wants it (more than a day old: 0010 says why a copy from
+-- before loses nothing by it, since only a row marked `deleted` takes a
+-- word off its list):
+--   delete from public.vocab_sync where updated_at < now() - interval '1 day';
 --
 -- The 0008 rules: the one new function has a pinned, empty search_path
 -- (every name qualified), EXECUTE goes from PUBLIC and anon, and stays
@@ -115,7 +117,7 @@
 -- the API serves.
 --
 -- Idempotent: the function created or replaced, the policy altered, the
--- revokes and the delete harmless the second time.
+-- revokes harmless the second time.
 
 -- ------------------------------------------------------ 1. the report files
 
@@ -186,7 +188,6 @@ alter default privileges for role postgres in schema public
 -- ----------------------------------------------- 3. the words in the clear
 
 revoke insert, update on public.vocab_sync from anon, authenticated;
-delete from public.vocab_sync where updated_at < now() - interval '1 day';
 
 -- ----------------------------------------------------------------- footer
 -- What this file adds, and what any of it can read:

@@ -108,7 +108,8 @@ one Realtime topic per account that carries nothing but "go and pull".
   REFERENCES, TRIGGER and MAINTAIN away from the request roles on every
   table (no API call can use them; a table made later starts without
   them), and closes `vocab_sync` to writes: no copy from 1.0.7 on writes
-  it, and the rows left in it, more than a day old, are deleted.
+  it. The rows left in it (an old account's) are not deleted by the file:
+  that is the owner's call, and the statement is in its header.
 
 ## How to read it in ten minutes
 
@@ -140,12 +141,13 @@ one Realtime topic per account that carries nothing but "go and pull".
    of your changed settings minus everything machine-bound (`sync.py`
    drops the keys page's fields, hotkeys, devices, folders, ports,
    positions and the privacy gates before it leaves your PC — a test
-   holds the list). The blob is not sealed, so since 2026-12-05 it also
-   never carries, and a PC never takes from it, a setting that steers what
-   the app sends or says: the translate language, the decoder's seed
-   words, which provider or model answers, the microphone on recordings,
-   the camera, the voice, a question sent without a press
-   (`sync.STEERS`). `vocab_sealed` is one row per learned word, sealed
+   holds the list). The blob is not sealed, so since 2026-12-05 a PC
+   never takes from it a setting that steers what the app sends or says:
+   the translate language, the decoder's seed words, which provider or
+   model answers, the microphone on recordings, the camera, the voice, a
+   question sent without a press (`sync.steers`). They still go up for
+   now, so that the copies from before see no change; a later release
+   stops that too, once none of those signs in (`sync.py` says when). `vocab_sealed` is one row per learned word, sealed
    since 0010: the row's name is a keyed hash of the word and its value
    opens only under the account key, so the admin can neither read a
    word nor write one a PC would take. `vocab_sync`, its plaintext
