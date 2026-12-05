@@ -3,6 +3,7 @@ updates that never touches GitHub (update_sig.py has the why and the
 format; AGENTS.md rule 9 has where it sits in a release).
 
     python dev\\sign_release.py --new-key        once: make the pair
+    python dev\\sign_release.py --check v1.2.3   what --sign checks, signing nothing
     python dev\\sign_release.py --sign v1.2.3    the DRAFT's latest.json
     python dev\\sign_release.py --verify v1.2.3  any release, draft or not
     python dev\\sign_release.py --check-pinned   release.yml's first gate
@@ -25,8 +26,34 @@ copies are reading right now), checks the file is a feed for that very
 version, signs its exact bytes, and uploads latest.json.sig beside it
 (`gh release upload --clobber`), then reads both back and verifies them.
 
---verify <tag> reads latest.json and latest.json.sig back from GitHub and
-checks them against the key update_key.py pins. Exit 0 = signed, 1 = not.
+A signature says "the owner vouches for this installer", so --sign signs
+only what release.yml built from main (the 2026-12-05 audit, U1/C3: until
+then it countersigned whatever the draft held, 27 s after the build, so a
+poisoned step or a stolen token that swapped the draft's installer and its
+latest.json got a feed every copy would install). Before it reads the key
+at all, it requires, and prints:
+  - latest.json is the feed of exactly this tag, and its url / apk_url are
+    this release's own DeskIT-Setup-<v>.exe / DeskIT-keyboard-<v>.apk;
+  - both files, downloaded from the draft, have the SHA-256 (and, for the
+    installer, the size) latest.json names, and so does GitHub's own digest
+    of each asset and of its unversioned copy (the website's button);
+  - the tag's commit, read from GitHub and not from a local tag, is on
+    origin/main (fetched first);
+  - `gh attestation verify` passes for both files with the signer workflow
+    DeskIT-app/DeskIT/.github/workflows/release.yml, the source ref
+    refs/tags/<tag>, that very commit as the source digest and a
+    GitHub-hosted runner (release.yml's `release` job attests both with
+    actions/attest-build-provenance).
+What is left is a change merged into main itself: the commit and its
+subject are printed so the owner sees what he is vouching for.
+
+--check <tag> runs exactly those checks and signs nothing (a dry run on a
+draft before --sign).
+
+--verify <tag> runs the same checks, read-only, then reads latest.json and
+latest.json.sig back from GitHub and checks them against the key
+update_key.py pins. Exit 0 = built by release.yml from main AND signed,
+1 = not.
 
 --check-pinned: exit 1 while update_key.py holds the placeholder (or
 anything that is not a P-256 point). release.yml runs it before it builds
@@ -44,12 +71,14 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -59,6 +88,15 @@ sys.path.insert(0, str(REPO))
 import update_sig  # noqa: E402
 
 GH_REPO = "DeskIT-app/DeskIT"
+#: The one workflow whose build a feed may name, as
+#: `gh attestation verify --signer-workflow` takes it.
+SIGNER_WORKFLOW = f"{GH_REPO}/.github/workflows/release.yml"
+#: Where every asset a feed may name lives; the tag and the name follow.
+DOWNLOAD_BASE = f"https://github.com/{GH_REPO}/releases/download/"
+#: The checkout's origin must be this repository, in any of git's spellings.
+_ORIGIN = re.compile(r"\A(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+                     + re.escape(GH_REPO) + r"(?:\.git)?/?\Z", re.I)
+_COMMIT = re.compile(r"\A[0-9a-f]{40}\Z")
 KEY_NAME = "release-signing-key"
 #: The checkout's own Credential Manager prefix (secretstore.prefix_for).
 CHECKOUT_PREFIX = "DeskIT.dev"
@@ -120,26 +158,214 @@ def _write_private(private: bytes) -> None:
 
 def _gh(*args: str) -> str:
     proc = subprocess.run(["gh", *args, "--repo", GH_REPO], capture_output=True,
-                          text=True, creationflags=_NO_WINDOW)
+                          encoding="utf-8", errors="replace", creationflags=_NO_WINDOW)
     if proc.returncode != 0:
         raise Refused(f"gh {' '.join(args[:2])} failed: "
                       f"{(proc.stderr or proc.stdout).strip()[:300]}")
     return proc.stdout
 
 
+def _git(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(REPO), *args], capture_output=True,
+                          encoding="utf-8", errors="replace", creationflags=_NO_WINDOW)
+
+
+def _git_out(*args: str) -> str:
+    proc = _git(*args)
+    if proc.returncode != 0:
+        raise Refused(f"git {args[0]} failed: {(proc.stderr or proc.stdout).strip()[:300]}")
+    return proc.stdout.strip()
+
+
 def _release(tag: str) -> dict:
     if not TAG.match(tag):
         raise Refused(f"{tag!r} is not a release tag like v1.2.3")
-    return json.loads(_gh("release", "view", tag, "--json", "tagName,isDraft,assets"))
+    rel = json.loads(_gh("release", "view", tag, "--json", "tagName,isDraft,assets"))
+    if rel.get("tagName") != tag:
+        raise Refused(f"gh answered for {rel.get('tagName')!r}, not {tag}")
+    return rel
 
 
-def _download(tag: str, name: str, folder: Path) -> bytes | None:
-    """The asset's exact bytes, or None when the release has no such asset."""
-    names = {str(a.get("name")) for a in _release(tag).get("assets") or []}
+def _fetch(tag: str, name: str, folder: Path, rel: dict | None = None) -> Path | None:
+    """The asset downloaded into `folder`, or None when the release has none."""
+    names = {str(a.get("name")) for a in (rel or _release(tag)).get("assets") or []}
     if name not in names:
         return None
     _gh("release", "download", tag, "--pattern", name, "--dir", str(folder), "--clobber")
-    return (folder / name).read_bytes()
+    return folder / name
+
+
+def _download(tag: str, name: str, folder: Path, rel: dict | None = None) -> bytes | None:
+    """The asset's exact bytes, or None when the release has no such asset."""
+    path = _fetch(tag, name, folder, rel)
+    return None if path is None else path.read_bytes()
+
+
+# ----------------------------------- what the draft is (audit U1/C3)
+
+@dataclass(frozen=True)
+class Asset:
+    name: str
+    sha256: str
+    size: int
+
+
+@dataclass(frozen=True)
+class Provenance:
+    """What every check found, all of it printed before anything is signed."""
+    tag: str
+    commit: str
+    subject: str
+    installer: Asset
+    keyboard: Asset
+    runs: tuple[str, ...]
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _listed(asset: dict) -> str:
+    """GitHub's own SHA-256 of an asset, as gh lists it."""
+    digest = str(asset.get("digest") or "")
+    if not digest.startswith("sha256:"):
+        raise Refused(f"GitHub reports no SHA-256 for {asset.get('name')}: update the "
+                      f"gh CLI (its asset list carries `digest`) and try again")
+    return digest[len("sha256:"):].lower()
+
+
+def _tag_commit(tag: str) -> str:
+    """The commit the tag names ON GITHUB, never a local tag of that name."""
+    origin = _git_out("remote", "get-url", "origin")
+    if not _ORIGIN.match(origin):
+        raise Refused(f"this checkout's origin is {origin!r}, not github.com/{GH_REPO}")
+    out = _git_out("ls-remote", "origin", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}")
+    refs = {}
+    for line in out.splitlines():
+        sha, _, ref = line.partition("\t")
+        refs[ref.strip()] = sha.strip()
+    commit = refs.get(f"refs/tags/{tag}^{{}}") or refs.get(f"refs/tags/{tag}") or ""
+    if not _COMMIT.match(commit):
+        raise Refused(f"{tag} is not a tag on github.com/{GH_REPO}")
+    return commit
+
+
+def _on_main(tag: str, commit: str) -> str:
+    """Refused unless `commit` is on origin/main, fetched now; its subject."""
+    _git_out("fetch", "-q", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main")
+    if _git("cat-file", "-e", f"{commit}^{{commit}}").returncode != 0:
+        raise Refused(f"{tag}'s commit {commit[:12]} is not on origin/main: main does "
+                      f"not contain it")
+    rc = _git("merge-base", "--is-ancestor", commit, "refs/remotes/origin/main").returncode
+    if rc == 1:
+        raise Refused(f"{tag}'s commit {commit[:12]} is not on origin/main: only a tag "
+                      f"on main is signed")
+    if rc != 0:
+        raise Refused(f"git could not tell whether {commit[:12]} is on origin/main")
+    return _git_out("log", "-1", "--format=%s", commit)
+
+
+def _attested(path: Path, tag: str, commit: str, sha: str) -> str:
+    """Refused unless GitHub's build attestation says release.yml made this
+    very file from `commit` at `tag` on a GitHub-hosted runner; the run."""
+    try:
+        out = _gh("attestation", "verify", str(path), "--signer-workflow", SIGNER_WORKFLOW,
+                  "--source-ref", f"refs/tags/{tag}", "--source-digest", commit,
+                  "--deny-self-hosted-runners", "--format", "json")
+    except Refused as e:
+        raise Refused(f"{path.name} has no build attestation by {SIGNER_WORKFLOW} from "
+                      f"{tag} at {commit[:12]} ({e})")
+    try:
+        entries = json.loads(out)
+    except ValueError:
+        entries = None
+    signer = f"https://github.com/{SIGNER_WORKFLOW}@refs/tags/{tag}"
+    for entry in entries if isinstance(entries, list) else []:
+        result = entry.get("verificationResult") if isinstance(entry, dict) else None
+        if not isinstance(result, dict):
+            continue
+        cert = (result.get("signature") or {}).get("certificate") or {}
+        subjects = (result.get("statement") or {}).get("subject") or []
+        if (cert.get("buildSignerURI") == signer
+                and cert.get("sourceRepositoryURI") == f"https://github.com/{GH_REPO}"
+                and cert.get("sourceRepositoryRef") == f"refs/tags/{tag}"
+                and cert.get("sourceRepositoryDigest") == commit
+                and cert.get("runnerEnvironment") == "github-hosted"
+                and any(isinstance(s, dict) and (s.get("digest") or {}).get("sha256") == sha
+                        for s in subjects)):
+            return str(cert.get("runInvocationURI") or "")
+    raise Refused(f"{path.name}: no verified attestation names this file's SHA-256 as "
+                  f"built by {signer} from {commit[:12]}")
+
+
+def _provenance(tag: str, rel: dict, folder: Path) -> tuple[Provenance, bytes]:
+    """Every check --sign makes before it reads the key, read-only. Returns
+    what it found and latest.json's exact bytes (the bytes to sign)."""
+    data = _download(tag, "latest.json", folder, rel)
+    if data is None:
+        raise Refused(f"{tag} has no latest.json")
+    import updates
+    try:
+        feed = updates.Release.parse(json.loads(data.decode("utf-8")))
+    except (ValueError, TypeError, UnicodeDecodeError) as e:
+        raise Refused(f"{tag}'s latest.json is not a feed: {e}")
+    if "v" + feed.version != tag:
+        raise Refused(f"{tag}'s latest.json is the feed of {feed.version}")
+    exe = f"DeskIT-Setup-{feed.version}.exe"
+    apk = f"DeskIT-keyboard-{feed.version}.apk"
+    if feed.url != f"{DOWNLOAD_BASE}{tag}/{exe}":
+        raise Refused(f"{tag}'s latest.json sends copies to {feed.url}, not to this "
+                      f"release's {exe}")
+    if feed.apk_url != f"{DOWNLOAD_BASE}{tag}/{apk}" or not feed.apk_sha256:
+        raise Refused(f"{tag}'s latest.json does not name this release's keyboard {apk}")
+    listed = {str(a.get("name")): a for a in rel.get("assets") or [] if isinstance(a, dict)}
+    wanted = ((exe, feed.sha256, feed.size, "DeskIT-Setup.exe"),
+              (apk, feed.apk_sha256, None, "DeskIT-keyboard.apk"))
+    for name, sha, size, copy in wanted:
+        if name not in listed:
+            raise Refused(f"{tag} has no {name}, which its latest.json names")
+        if _listed(listed[name]) != sha:
+            raise Refused(f"GitHub's digest of {name} is {_listed(listed[name])}, but "
+                          f"latest.json names {sha}")
+        if size is not None and int(listed[name].get("size") or 0) != size:
+            raise Refused(f"{name} is {listed[name].get('size')} bytes on GitHub, but "
+                          f"latest.json says {size}")
+        if copy in listed and _listed(listed[copy]) != sha:
+            raise Refused(f"{copy}, the website's copy, is {_listed(listed[copy])}, not "
+                          f"the {name} latest.json names ({sha})")
+    commit = _tag_commit(tag)
+    subject = _on_main(tag, commit)
+    found, runs = [], []
+    for name, sha, size, _ in wanted:
+        path = _fetch(tag, name, folder, rel)
+        if path is None or not path.is_file():
+            raise Refused(f"{name} did not download from {tag}")
+        got, length = _sha256(path), path.stat().st_size
+        if got != sha:
+            raise Refused(f"{tag}'s {name} is {got}, but latest.json names {sha}")
+        if size is not None and length != size:
+            raise Refused(f"{tag}'s {name} is {length} bytes, but latest.json says {size}")
+        runs.append(_attested(path, tag, commit, got))
+        found.append(Asset(name, got, length))
+    return Provenance(tag, commit, subject, found[0], found[1], tuple(runs)), data
+
+
+def _show(p: Provenance) -> None:
+    print(f"tag        {p.tag}")
+    print(f"commit     {p.commit}  {p.subject}")
+    print(f"           on origin/main")
+    for label, a in (("installer", p.installer), ("keyboard ", p.keyboard)):
+        print(f"{label}  {a.name}  {a.size} bytes")
+        print(f"           sha256 {a.sha256} = latest.json = GitHub's digest")
+    print(f"attested   both: {SIGNER_WORKFLOW} at refs/tags/{p.tag}, source "
+          f"{p.commit[:12]}, a GitHub-hosted runner")
+    for run in dict.fromkeys(p.runs):
+        if run:
+            print(f"           {run}")
 
 
 # ------------------------------------------------------------- the verbs
@@ -180,13 +406,10 @@ def sign(tag: str) -> int:
     if problem:
         raise Refused(f"update_key.py: {problem}")
     with tempfile.TemporaryDirectory() as d:
-        data = _download(tag, "latest.json", Path(d))
-        if data is None:
-            raise Refused(f"{tag} has no latest.json")
-        import updates
-        feed = updates.Release.parse(json.loads(data.decode("utf-8")))
-        if "v" + feed.version != tag:
-            raise Refused(f"{tag}'s latest.json is the feed of {feed.version}")
+        # Every check first, read-only; the key is read only once they all
+        # passed, and it signs the very bytes they checked.
+        prov, data = _provenance(tag, rel, Path(d))
+        _show(prov)
         private = _read_private()
         if private is None:
             raise Refused(f"no signing key in {_target()}: run --new-key first, once")
@@ -203,14 +426,27 @@ def sign(tag: str) -> int:
     return verify(tag)
 
 
+def check(tag: str) -> int:
+    """What --sign checks, and nothing signed: exit 0 when all of it holds."""
+    rel = _release(tag)
+    with tempfile.TemporaryDirectory() as d:
+        prov, _ = _provenance(tag, rel, Path(d))
+    _show(prov)
+    print(f"{tag}: built by release.yml from main{' (still a draft)' if rel.get('isDraft') else ''};"
+          f" nothing was signed")
+    return 0
+
+
 def verify(tag: str) -> int:
     rel = _release(tag)
     with tempfile.TemporaryDirectory() as d:
-        data = _download(tag, "latest.json", Path(d))
-        sig = _download(tag, "latest.json.sig", Path(d))
-    if data is None:
-        print(f"{tag}: no latest.json")
-        return 1
+        try:
+            prov, data = _provenance(tag, rel, Path(d))
+        except Refused as e:
+            print(f"{tag}: NOT what release.yml built from main: {e}")
+            return 1
+        sig = _download(tag, "latest.json.sig", Path(d), rel)
+    _show(prov)
     try:
         update_sig.verify(data, sig)
     except update_sig.FeedSignatureError as e:
@@ -236,13 +472,20 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--new-key", action="store_true")
+    g.add_argument("--check", metavar="TAG")
     g.add_argument("--sign", metavar="TAG")
     g.add_argument("--verify", metavar="TAG")
     g.add_argument("--check-pinned", action="store_true")
     a = ap.parse_args(argv)
     try:
+        sys.stdout.reconfigure(errors="replace")       # a commit subject in any script
+    except (AttributeError, ValueError):
+        pass
+    try:
         if a.new_key:
             return new_key()
+        if a.check:
+            return check(a.check)
         if a.sign:
             return sign(a.sign)
         if a.verify:
