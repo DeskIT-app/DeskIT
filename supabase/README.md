@@ -110,6 +110,15 @@ one Realtime topic per account that carries nothing but "go and pull".
   them), and closes `vocab_sync` to writes: no copy from 1.0.7 on writes
   it. The rows left in it (an old account's) are not deleted by the file:
   that is the owner's call, and the statement is in its header.
+- `migrations/0013_the_report_files_are_counted_one_at_a_time.sql` — the
+  same ceiling read again when Storage writes the file, not only when it
+  asks the policy: a trigger on `storage.objects` (for `reports` only)
+  takes a lock per account, counts what the account holds, the file's own
+  size included, and refuses past 0012's numbers with the same
+  `account full: reports`. A policy is read before an upload and from
+  committed rows only, so uploads started together, a signed upload URL
+  and a copy all got past it; a trigger fires for Storage's own role too.
+  The numbers live in one function the policy and the trigger share.
 
 ## How to read it in ten minutes
 
@@ -136,7 +145,8 @@ one Realtime topic per account that carries nothing but "go and pull".
    false`, 5 MB per file, four MIME types, and three policies on
    `storage.objects` that let you touch only the folder named after
    your own user id; since 0012 an upload is also held to the app's file
-   names and to a ceiling per account.
+   names and to a ceiling per account, counted again by a trigger when
+   the file is written (0013).
 4. **What syncs and what never does.** `settings_sync` is one JSON blob
    of your changed settings minus everything machine-bound (`sync.py`
    drops the keys page's fields, hotkeys, devices, folders, ports,
