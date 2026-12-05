@@ -62069,6 +62069,50 @@ def test_migration_0013_counts_the_report_files_when_storage_writes_them():
     assert "0013_the_report_files_are_counted_one_at_a_time.sql" in readme
 
 
+def test_migration_0014_takes_the_profile_guard_off_the_rpc_list():
+    """0014 (the project's security advisor on the live database, lint 0029),
+    static; its proof there was one transaction that ended in ROLLBACK, the
+    same client steps before and after. profiles_guard() is a SECURITY
+    DEFINER trigger function, and 0008 granted EXECUTE on it to
+    authenticated along with the CHECK helpers; but Postgres asks for EXECUTE
+    on a trigger's function only at CREATE TRIGGER, so the role a trigger
+    fires for needs none (measured: the guard's allowed and refused updates
+    the same before and after, the allowed is_anonymous flip still reading
+    auth.users as the owner, a direct call 0A000 before and 42501 after).
+    The file is that one revoke, and the guard is untouched. The rule it
+    leaves: the only definer functions in public a signed-in caller may run
+    are the two RPCs the clients call."""
+    mig = REPO / "supabase" / "migrations"
+    sql = (mig / "0014_the_profile_guard_is_only_a_trigger.sql").read_text("utf-8").replace("\r\n", "\n")
+    code = "\n".join(line for line in sql.splitlines() if not line.lstrip().startswith("--"))
+    statements = [" ".join(s.split()) for s in code.split(";") if s.strip()]
+    assert statements == ["revoke execute on function public.profiles_guard() from authenticated"], statements
+    # the guard itself: made once, still a definer trigger function on its trigger
+    everything = _migrations_text().replace("\r\n", "\n")
+    made = [m.start() for m in re.finditer(r"create or replace function public\.profiles_guard\(\)", everything)]
+    assert len(made) == 1, "profiles_guard is made again in a later file"
+    head = everything[made[0]:everything.index("as $$", made[0])]
+    assert "returns trigger" in head and "security definer" in head and "set search_path = public, auth" in head
+    assert ("create trigger profiles_guard before update on public.profiles\n"
+            "  for each row execute function public.profiles_guard();") in everything
+    # 0014 has the last word on authenticated; service_role keeps 0008's grant
+    revoke = everything.index("revoke execute on function public.profiles_guard() from authenticated;")
+    grant = everything.index("grant execute on function public.profiles_guard() to authenticated, service_role;")
+    assert grant < revoke
+    assert not re.search(r"grant execute on function public\.profiles_guard\(\) to [^;]*\b(authenticated|anon|public)\b",
+                         everything[revoke:])
+    # every definer function in public a signed-in caller can still run is an RPC a client calls
+    definers = set()
+    for m in re.finditer(r"create or replace function public\.(\w+)\(", everything):
+        if "security definer" in everything[m.start():everything.index("as $$", m.start())]:
+            definers.add(m.group(1))
+    assert definers == {"profiles_guard", "delete_me", "forget_device"}, definers
+    sbsrc = (REPO / "sb.py").read_text("utf-8")
+    assert '"rpc/delete_me"' in sbsrc and '"rpc/forget_device"' in sbsrc and "rpc/profiles_guard" not in sbsrc
+    readme = (REPO / "supabase" / "README.md").read_text("utf-8")
+    assert "0014_the_profile_guard_is_only_a_trigger.sql" in readme
+
+
 def test_sync_vocab_merges_as_a_union_with_tombstones():
     """vocab_rows / merge_vocab / vocab_changed (D31): a union keyed by
     what was heard, the higher hits wins, the newer meant wins a tie, a
