@@ -61,21 +61,24 @@ log = logging.getLogger("app")
 
 # --------------------------------------------------------------- settings
 
-#: Whole sections that describe THIS machine, not the person.
+#: Whole sections that describe THIS machine, not the person. `room` is
+#: this machine's graphics card and the games on it (room.py): its numbers
+#: are measured against one card, and a forged one unloads the models.
 LOCAL_SECTIONS: frozenset[str] = frozenset({
     "privacy", "server", "audio", "hardware", "setup", "updates", "notify",
-    "awake", "account", "sync", "tests", "local",
+    "awake", "account", "sync", "tests", "local", "room",
 })
 #: Top-level keys that are the machine's.
 LOCAL_KEYS: frozenset[str] = frozenset({"backend", "paste_chord"})
 #: A key whose last segment ends with one of these stays home: the
-#: bindings, the devices, the folders, the corners, the Ollama models.
+#: bindings (a card's own keys too, review.accept_key), the devices, the
+#: folders, the corners, the Ollama models.
 LOCAL_SUFFIXES: tuple[str, ...] = ("hotkey", "chord", "device", "folder",
                                    "_dir", "corner", "url", "ollama_model",
-                                   "local_model")
+                                   "local_model", "_key")
 #: ...and whose last segment IS one of these: positions, the port, paths.
-LOCAL_LAST: frozenset[str] = frozenset({"x", "y", "scale", "port", "host",
-                                        "path", "dir", "file"})
+LOCAL_LAST: frozenset[str] = frozenset({"x", "y", "card_x", "card_y", "scale",
+                                        "port", "host", "path", "dir", "file"})
 #: Keys whose VALUE can destroy or expose what is on another PC: never
 #: pushed, and ignored in a pull. The blob is plaintext and the server
 #: (or a stolen session) can write it (audit 2026-11-09, security-server
@@ -89,12 +92,66 @@ LOCAL_LAST: frozenset[str] = frozenset({"x", "y", "scale", "port", "host",
 #:   problems.keep_resolved  drops answered reports from problems.json
 #:   feedback.placeholder  is PASTED at the cursor of every dictation: a
 #:                         line break in it runs in a terminal
+#:   lookup.skip_consoles  false turns the lookup key's copy into a real
+#:                         Ctrl+C in a terminal, which stops what runs
+#:                         there (added 2026-12-05)
 #: An allowlist of the Settings place's rows would not close it:
 #: history.keep_days is one of them (Privacy > KEPT ON THIS PC).
 NEVER_SYNC: frozenset[str] = frozenset({
     "history.keep_days", "study.corpus_keep", "vocab.keep_audio",
-    "problems.keep_resolved", "feedback.placeholder",
+    "problems.keep_resolved", "feedback.placeholder", "lookup.skip_consoles",
 })
+
+#: Keys whose VALUE steers what this PC sends, says or switches on: text
+#: that goes into a model's prompt, which provider or model a request goes
+#: to, a device, or an act with no press behind it (security audit
+#: 2026-12-05, A3 and L2). The blob is still plaintext and still written
+#: by any session of the account, so these stay home and are ignored when
+#: they arrive, whatever an older PC's blob still carries. Each PC keeps
+#: its own; the [privacy] gates, which decide whether anything leaves at
+#: all, already stay home with their section.
+#:   the prompts       translate.target (put into the translate system
+#:                     prompt word for word; translate.language() also
+#:                     holds it to a list), vocab.terms (the decoder's seed
+#:                     hotwords), vocab.max_terms and vocab.hebrew_after_hits
+#:                     (how many, and which, learned words reach the
+#:                     decoder's prompt: the second is the guard against
+#:                     one-hit Hebrew phrases inventing words, AGENTS.md)
+#:   the providers     by their shape, below: every *.prefer (which
+#:                     provider goes first; "ollama" is the person's choice
+#:                     that the text stays on this PC), every model id
+#:                     (*_model, *.model, *.models: one provider's id goes
+#:                     into the request's path), every *_fallback and
+#:                     cold_to_* (each adds a second provider as a
+#:                     destination); and lookup.keep_alive, how long the
+#:                     local model holds this machine's graphics card
+#:   the devices       capture.audio (the microphone on every screen
+#:                     recording), camera.size and camera.fps (what this
+#:                     camera is asked for), visual_qa.voice (a voice
+#:                     installed on this PC, an argument to PowerShell)
+#:   no press          visual_qa.auto_send (a spoken question goes to the
+#:                     model with the screen, unconfirmed), and
+#:                     visual_qa.echo_to_field (it is also typed into the
+#:                     field that has the focus)
+#: Each key that still travels was read one by one the same day; the
+#: reasoning is in the audit's fix note (fix-sec-server.md). This module
+#: names no provider (test_sb_imports_are_narrow), which is one reason the
+#: provider keys go by their shape; the other is that a NEW key of these
+#: shapes stays home too, whatever its section.
+STEERS: frozenset[str] = frozenset({
+    "translate.target", "vocab.terms", "vocab.max_terms", "vocab.hebrew_after_hits",
+    "lookup.keep_alive", "capture.audio", "camera.size", "camera.fps", "visual_qa.voice",
+    "visual_qa.auto_send", "visual_qa.echo_to_field",
+})
+#: The shapes: a last segment that IS one of these...
+STEERING_LAST: frozenset[str] = frozenset({
+    "prefer", "model", "models", "target", "terms", "voice", "audio",
+    "keep_alive", "auto_send",
+})
+#: ...that ends with one of these...
+STEERING_SUFFIXES: tuple[str, ...] = ("_model", "_models", "_prefer", "_voice", "_fallback")
+#: ...or that starts with one of these.
+STEERING_PREFIXES: tuple[str, ...] = ("cold_to_",)
 
 #: The blob's cap, the migration's CHECK (64 KB).
 SETTINGS_MAX_BYTES = 65536
@@ -103,10 +160,17 @@ SETTINGS_MAX_BYTES = 65536
 def syncable(key: str) -> bool:
     """May this settings key leave the PC? False for everything that
     names a device, a folder, a key binding, a position, a port, the
-    hardware tier or a consent — and for ``NEVER_SYNC``, whose value
-    would delete or expose something on the PC it lands on."""
+    hardware tier or a consent — for ``NEVER_SYNC``, whose value would
+    delete or expose something on the PC it lands on — and for
+    ``STEERS``, whose value steers a prompt, a provider, a device or an
+    act without a press. The same answer decides what is pushed and what
+    a pull may take (merge_settings), so a blob from an older PC that
+    still carries such a key changes nothing here."""
     key = str(key).strip()
-    if not key or key in NEVER_SYNC:
+    if not key or key in NEVER_SYNC or key in STEERS:
+        return False
+    last_segment = key.rsplit(".", 1)[-1]
+    if last_segment in STEERING_LAST or last_segment.endswith(STEERING_SUFFIXES)             or last_segment.startswith(STEERING_PREFIXES):
         return False
     section, _, rest = key.partition(".")
     if not rest:                                   # a top-level key

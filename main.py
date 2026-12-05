@@ -6528,6 +6528,15 @@ class App:
                     "Select the part you want and press the key again.",
                     len(text), what, tcfg.max_chars)
                 return
+            if translate_mod.language(tcfg.target) is None:
+                # the setting goes into the model's prompt word for word,
+                # so only a name on translate.LANGUAGES may (audit L2)
+                self._cue_once("error", "translate-target")
+                self._say(translate_mod.TARGET_WORDS)
+                log.warning("translate.target names no language on the "
+                            "list (%d chars) — nothing was sent",
+                            len(tcfg.target))
+                return
             if not translate_mod.needs_translation(text, tcfg.target):
                 self._cue_once("noop", "translate-not-hebrew")
                 self._say(f"no Hebrew in {what} — already {tcfg.target}")

@@ -96,6 +96,19 @@ one Realtime topic per account that carries nothing but "go and pull".
   write it, read it once (from where their own cursor stood) and delete
   its rows a day after they were written. `delete_me()` sweeps the new
   table.
+- `migrations/0011_the_sealed_words_have_a_ceiling.sql` — `vocab_sealed`
+  counted under 0009's ceilings like every other table.
+- `migrations/0012_the_report_files_have_a_ceiling.sql` — the files in the
+  `reports` bucket have a ceiling per account too, read at every upload:
+  600 files and 100 MB for a signed-in account, 60 files and 5 MB for an
+  anonymous one (a report is at most three files, about 1 MB with a
+  recording). Past it the upload is refused with `account full: reports`.
+  A file must also be one of the three the app makes, at
+  `<your id>/<report id>/<name>`. The same file takes TRUNCATE,
+  REFERENCES, TRIGGER and MAINTAIN away from the request roles on every
+  table (no API call can use them; a table made later starts without
+  them), and closes `vocab_sync` to writes: no copy from 1.0.7 on writes
+  it, and the rows left in it, more than a day old, are deleted.
 
 ## How to read it in ten minutes
 
@@ -121,17 +134,23 @@ one Realtime topic per account that carries nothing but "go and pull".
 3. **The bucket is private.** `insert into storage.buckets ... public =
    false`, 5 MB per file, four MIME types, and three policies on
    `storage.objects` that let you touch only the folder named after
-   your own user id.
+   your own user id; since 0012 an upload is also held to the app's file
+   names and to a ceiling per account.
 4. **What syncs and what never does.** `settings_sync` is one JSON blob
    of your changed settings minus everything machine-bound (`sync.py`
    drops the keys page's fields, hotkeys, devices, folders, ports,
    positions and the privacy gates before it leaves your PC — a test
-   holds the list). `vocab_sealed` is one row per learned word, sealed
+   holds the list). The blob is not sealed, so since 2026-12-05 it also
+   never carries, and a PC never takes from it, a setting that steers what
+   the app sends or says: the translate language, the decoder's seed
+   words, which provider or model answers, the microphone on recordings,
+   the camera, the voice, a question sent without a press
+   (`sync.STEERS`). `vocab_sealed` is one row per learned word, sealed
    since 0010: the row's name is a keyed hash of the word and its value
    opens only under the account key, so the admin can neither read a
    word nor write one a PC would take. `vocab_sync`, its plaintext
-   predecessor, is read and written only by copies older than 0010 and
-   swept by the newer ones.
+   predecessor, was written only by copies older than 0010, swept by the
+   newer ones, and since 0012 takes no write at all.
    `history` holds what you dictated only if you turned the history
    sync on — sealed, since 0004: RLS separates users from each other,
    and the lock keeps the project admin from reading a row (only `ts`,

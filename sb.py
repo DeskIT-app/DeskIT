@@ -1595,9 +1595,9 @@ def _sync_settings(cursor: dict, push: bool = True) -> str:
     """Pull or push the settings blob (last writer wins). Returns one
     word for the log: pulled, pushed, same. ``push=False`` is a live
     pass: only what the other PC just wrote comes down. What another
-    account left in the file stays out of the blob (``_take_over``: the
-    names in ``vocab.terms`` are in it) until a pull makes the file this
-    account's, and with nothing else to say no blob goes up at all: an
+    account left in the file stays out of the blob (``_take_over``) until a
+    pull makes the file this account's, and with nothing else to say no
+    blob goes up at all: an
     empty one would empty the settings of this account's next PC."""
     import config
     overrides = config.read_settings(paths.SETTINGS_FILE)
