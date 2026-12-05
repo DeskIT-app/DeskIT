@@ -114,6 +114,48 @@ DETECT_RATE = 16000        # what detect_language's mel front-end expects
 EARLY_SPEECH_S = 30.0      # what detect_language reads (early_language)
 EARLY_MARGIN_S = 3.0       # ...and the audio after it VAD needs to agree
 
+# THE ENGLISH ROUTE'S SECOND LOOK (2026-12-05). The detector is the general
+# model's detect_language, and over a short Hebrew question it can be sure
+# of English: "מה המצב?" (2.8 s, the installed 1.0.10 at 16:05) scored en
+# 0.835 against the 0.80 bar, went to the general model in English, and
+# that model, with nothing English to write, copied a learned term out of
+# the hotword prompt: "1.0.8" was pasted, at word probabilities 0.00, 0.03,
+# 0.17. Replayed on the live models: without the hotwords the English route
+# wrote "moment of" (0.13, 0.56), with every term but that one "מרמט תבי"
+# after a loop (0.27, 0.29); the Hebrew model wrote "מה המצב?" at 0.99 and
+# 1.00, with and without them. A second one in the same week: a 2.0 s
+# Hebrew word at en 0.82, which he corrected by hand.
+#
+# What tells a misroute from English is the decode itself: the general
+# model writing real English is sure of its words, and over Hebrew it is
+# not. So an English route the DETECTOR chose (never the English key)
+# whose words average under EN_DOUBT_P is decoded by the Hebrew model too,
+# and the Hebrew words are kept when they average more than EN_SURER above
+# the English ones (_second_look). Measured 2026-12-05 over 2,305
+# recordings with the live models and no learned words: FLEURS English dev
+# (394), FLEURS Hebrew dev (328) and ivrit.ai's eval-whatsapp (54), and his
+# own (both copies' corpus\ and recent\, 1,529). 424 went the English
+# route; the real English among them (394 public, 25 his) averaged 0.65 or
+# more, every one, so none is ever looked at twice. Under 0.5 were three:
+# the two misroutes above (0.34 and 0.34 without the hotwords; Hebrew 0.98
+# and 0.99, so both go to Hebrew: the corrected one 3 errors -> 0), and a
+# 2.5 s mixed sentence (0.46 against Hebrew's 0.63, kept English). No public
+# Hebrew clip was routed English. A higher bar would have caught these two
+# as well — nothing else in the 2,305 scored 0.80-0.90, and his English
+# routed at 0.93 and up — but with 0.03 to spare, and a bar gives every
+# English recording under it to the Hebrew model unconditionally, where
+# this asks the decode.
+EN_DOUBT_P = 0.5
+EN_SURER = 0.2
+
+
+def sureness(words) -> float | None:
+    """The mean probability of a decode's words (word, start, end, p) that
+    carry a letter or a digit -> None when there are none. A mark the
+    decoder split off on its own ("?") says nothing about the words."""
+    ps = [float(w[3]) for w in words or () if re.search(r"\w", str(w[0]))]
+    return sum(ps) / len(ps) if ps else None
+
 
 def _decode_pcm(wav_bytes: bytes):
     """WAV bytes -> mono float32 at 16 kHz, which is what detect_language
@@ -1787,15 +1829,24 @@ class LocalWhisperTranscriber:
         return Window(0.0, 0.0, text, words, list(removed), warning)
 
     def transcribe(self, wav_bytes: bytes,
-                   language: str | None = None) -> str:
+                   language: str | None = None, *,
+                   detected: bool = False) -> str:
         """`language` is the caller's explicit choice (a dedicated hotkey).
         It always wins — detection only runs when nothing was specified.
-        Afterwards last_timing says what the detection and the decode
-        each cost — the decode alone is what a page may call "took"."""
+        `detected`: `language` is the detector's own answer, given earlier
+        (transcribe_with_head), so an English one gets the second look an
+        English route detected here gets (_second_look); the English key's
+        never does. Afterwards last_timing says what the detection and the
+        decode each cost — the decode alone is what a page may call
+        "took"."""
         try:
             model, chosen = self._choose(wav_bytes, language)
             started = time.perf_counter()
             segs, text = self._decode(model, chosen, wav_bytes)
+            if chosen == "en" and model is not self._model \
+                    and (detected or not language):
+                segs, text, chosen = self._second_look(segs, text,
+                                                       wav_bytes)
             self.last_timing["decode_s"] = round(
                 time.perf_counter() - started, 3)
             self.last_timing.update(_decoder_tally())
@@ -1815,6 +1866,36 @@ class LocalWhisperTranscriber:
         if not text:
             return ""        # treated as "no speech"
         return self.clean_text(text)
+
+    def _second_look(self, segs, text: str, wav_bytes: bytes):
+        """An English route the detector chose, looked at once more
+        (EN_DOUBT_P) -> (segs, text, language). When the general model
+        doubted its own words, the Hebrew model decodes the recording too,
+        with the live settings, and its words win only when they are surer
+        by EN_SURER; otherwise the English decode stands as it came. Never
+        fatal: a Hebrew decode that fails leaves the English one."""
+        sure = sureness(self._words_of(segs))
+        if sure is None or sure >= EN_DOUBT_P:
+            return segs, text, "en"
+        try:
+            he_segs, he_text = self._decode(self._model, self._language,
+                                            wav_bytes)
+        except Exception as e:
+            log.debug("the second look at an English route failed (%s)", e)
+            return segs, text, "en"
+        he_sure = sureness(self._words_of(he_segs))
+        if he_sure is not None and he_sure > sure + EN_SURER:
+            # counted, never a word (D8)
+            log.info("detected English, but the general model doubted its "
+                     "words (p %.2f) and the %s model did not (p %.2f) — "
+                     "using %s", sure, self._language, he_sure,
+                     self._language)
+            return he_segs, he_text, self._language
+        log.info("detected English; the general model doubted its words "
+                 "(p %.2f) and the %s model was no surer (p %s) — kept "
+                 "English", sure, self._language,
+                 "-" if he_sure is None else f"{he_sure:.2f}")
+        return segs, text, "en"
 
     def clean_text(self, text: str) -> str:
         """The filler cleanup a transcript gets on its way out — the same
@@ -1918,7 +1999,8 @@ class LocalWhisperTranscriber:
             # The whole recording, the old way — these are short.
             log.info("rolling: the recording is not %s — decoding it whole",
                      self._language)
-            text = self.transcribe(wav_bytes, language=chosen)
+            text = self.transcribe(wav_bytes, language=chosen,
+                                   detected=not language)
             if early:
                 self.last_timing["early_language"] = early
             return text

@@ -4564,6 +4564,114 @@ def test_english_model_gets_no_hebrew_prompt() -> None:
     assert seen["en"] is None, seen
 
 
+def _second_look_rig(en_words, he_words, en_lp=-1.3, he_lp=-0.4,
+                     he_fails=False):
+    """A transcriber over two stand-in models whose decodes are one segment
+    of timed words (word, start, end, p), the detector saying English at
+    0.835 — the 2026-12-05 16:05 recording's own reading — and the hotword
+    prompt holding the term the general model copied."""
+    from transcribers.local_whisper import LocalWhisperTranscriber
+
+    calls = []
+
+    class Word:
+        def __init__(self, word, start, end, probability):
+            self.word, self.start, self.end = word, start, end
+            self.probability = probability
+
+    class Seg:
+        def __init__(self, words, lp):
+            self.words = [Word(*w) for w in words]
+            self.text = "".join(w[0] for w in words)
+            self.avg_logprob = lp
+
+    class FakeModel:
+        def __init__(self, tag, words, lp):
+            self.tag, self.words, self.lp = tag, words, lp
+
+        def transcribe(self, audio, **kw):
+            calls.append((self.tag, kw.get("language"), kw.get("hotwords")))
+            if self.tag == "he" and he_fails:
+                raise RuntimeError("cuda hiccup")
+            return [Seg(self.words, self.lp)], None
+
+        def detect_language(self, audio=None, vad_filter=False):
+            calls.append(("detect",))
+            return "en", 0.835, []
+
+    t = LocalWhisperTranscriber.__new__(LocalWhisperTranscriber)
+    t._model = FakeModel("he", he_words, he_lp)
+    t._english = FakeModel("en", en_words, en_lp)
+    t._language, t._english_threshold = "he", 0.8
+    t._cleanup, t._fillers = False, ()
+    t._initial_prompt = None
+    t._guards, t._boilerplate = {}, ()
+    t._hotwords = lambda: "1.0.8"
+    return t, calls
+
+
+# The installed 1.0.10's 16:05 paste, as the live models decoded it again:
+# the general model copied the hotword at 0.00-0.17, the Hebrew model heard
+# the question at 0.99.
+_COPIED_TERM = [("1", 0.56, 0.98, 0.0), (".0", 0.98, 1.16, 0.03),
+                (".8", 1.16, 1.26, 0.166)]
+_HEBREW_QUESTION = [(" מה", 0.56, 1.02, 0.991), (" המצב?", 1.02, 1.36, 0.998)]
+
+
+def test_an_english_route_the_general_model_doubts_goes_to_hebrew() -> None:
+    """2026-12-05: "מה המצב?" (2.8 s) was detected English at 0.835, the
+    general model wrote the learned term "1.0.8" at p 0.00-0.17, and that
+    was pasted. The detector's English is now looked at once more: words
+    the general model doubts (EN_DOUBT_P) send the recording to the Hebrew
+    model too, and its surer words are kept. Through the release
+    (transcribe) and through the rolling head, whose early "en" is the
+    detector's too."""
+    import types
+
+    t, calls = _second_look_rig(_COPIED_TERM, _HEBREW_QUESTION)
+    assert t.transcribe(RIFF) == "מה המצב?"
+    assert [c[0] for c in calls] == ["detect", "en", "he"], calls
+    assert calls[2] == ("he", "he", "1.0.8"), calls   # the live settings
+
+    t, calls = _second_look_rig(_COPIED_TERM, _HEBREW_QUESTION)
+    head = types.SimpleNamespace(language="en", windows=[], end_s=0.0)
+    assert t.transcribe_with_head(RIFF, head) == "מה המצב?"
+    assert [c[0] for c in calls] == ["en", "he"], calls
+
+
+def test_an_english_route_stays_english_when_it_should() -> None:
+    """What the second look must never take: English the general model is
+    sure of (the Hebrew model is not even asked — every real English
+    recording measured averaged 0.65 or more), English it doubts that the
+    Hebrew model doubts as much, the English KEY (his explicit choice, at
+    the release and through the head), and a Hebrew decode that fails."""
+    import types
+
+    sure = [(" So", 0.0, 0.2, 0.97), (" have", 0.2, 0.4, 0.95),
+            (" you", 0.4, 0.5, 0.99), (" finished?", 0.5, 1.0, 0.9)]
+    t, calls = _second_look_rig(sure, _HEBREW_QUESTION)
+    assert t.transcribe(RIFF) == "So have you finished?"
+    assert "he" not in [c[0] for c in calls], calls
+
+    unsure = [(" moment", 0.56, 1.14, 0.35), (" of", 1.14, 1.36, 0.45)]
+    as_unsure = [(" מומנט", 0.56, 1.14, 0.5), (" אוף", 1.14, 1.36, 0.55)]
+    t, calls = _second_look_rig(unsure, as_unsure)
+    assert t.transcribe(RIFF) == "moment of"           # 0.53 is not 0.2 surer
+    assert [c[0] for c in calls] == ["detect", "en", "he"], calls
+
+    t, calls = _second_look_rig(_COPIED_TERM, _HEBREW_QUESTION)
+    assert t.transcribe(RIFF, language="en") == "1.0.8"
+    assert [c[0] for c in calls] == ["en"], calls
+    t, calls = _second_look_rig(_COPIED_TERM, _HEBREW_QUESTION)
+    head = types.SimpleNamespace(language="en", windows=[], end_s=0.0)
+    assert t.transcribe_with_head(RIFF, head, language="en") == "1.0.8"
+    assert [c[0] for c in calls] == ["en"], calls
+
+    t, calls = _second_look_rig(_COPIED_TERM, _HEBREW_QUESTION,
+                                he_fails=True)
+    assert t.transcribe(RIFF) == "1.0.8"
+
+
 VK_F9 = 0x78
 
 
