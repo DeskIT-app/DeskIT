@@ -963,6 +963,18 @@ exactly what classic did.
   0, without the `initial_prompt` 0; every LoRA-trained night (night2 on,
   Reversim's own transcripts already) 0-1, night15 (self-distilled, no
   labels) 4. A new copy has no hotwords: this guard is its defence.
+  **Since 2026-12-05 it also takes an ending stamped onto the FADING END
+  of the last real word** (two in one evening on 1.0.10, both rolling
+  tails decoded alone: the quiet test called them said) — a squeezed run
+  from its first word under p 0.6 (`CRAMMED_P`: a real squeezed LAST word
+  measured 0.997 or more, and one that is confident is never taken for
+  this), or a lone last word of 0.10 s or less under p 0.5, whose sound is
+  gone within 0.15 s of its end with at least 0.2 s of quiet after that —
+  and walks back over words under p 0.5 with no sound at all under them
+  (S4's "1.5"), never into a rolling tail's lead. Durations
+  are on the 10 ms grid (0.10 was squeezed or not by float noise). The
+  measurements are in the block above `invented_ending`; replay a case
+  with the sidecar's `words` and the wav's `chunk_peaks`, no model needed.
 - **A human correction went into the decoder prompt with no family
   gate, and the prompt is where the decoder gets its ideas.** The study
   pass always kept pure-Hebrew machine pairs out of the hotword list
