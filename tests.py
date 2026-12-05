@@ -9212,6 +9212,66 @@ def test_with_the_switch_off_the_loopback_door_answers_only_the_hook() -> None:
         srv.stop()
 
 
+def test_the_loopback_door_answers_no_web_page() -> None:
+    """2026-12-05 audit N1: /health told any web site — by DNS rebinding,
+    or a plain fetch — that DeskIT is here and which version. Without the
+    bearer the loopback door now answers only a request that names one of
+    this PC's own hosts and carries no Origin; a page gets 403 on every
+    route. Its real clients keep working: the hook and foreground.py knock
+    on http://127.0.0.1:<port> with the bearer, a person's `irm` names
+    127.0.0.1 too, and the keyboard's pasted line comes through `tailscale
+    serve` (or the emulator's 10.0.2.2) with a foreign Host AND the bearer."""
+    import http.client
+
+    import server as server_mod
+
+    cfg = config_mod.load_layered()
+    cfg = dataclasses.replace(cfg, server=dataclasses.replace(
+        cfg.server, enabled=True, host="127.0.0.1", port=_door_port()))
+    knocked: list[dict] = []
+    srv = server_mod.PhoneServer(cfg, lambda wav: ("", "fake"), lambda: "fake",
+                                 notify=lambda body: knocked.append(body) or {"ok": True, "id": 7})
+    srv.start()
+    token = server_mod.load_token()
+    port = srv.port
+    bearer = {"Authorization": f"Bearer {token}"}
+
+    def ask(method, route, headers, body=None):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            conn.request(method, route, body, headers)
+            got = conn.getresponse()
+            return got.status, json.loads(got.read() or b"{}")
+        finally:
+            conn.close()
+
+    note = json.dumps({"title": "done"}).encode()
+    try:
+        for host in (None, f"localhost:{port}", f"[::1]:{port}", "127.0.0.1"):
+            status, body = ask("GET", "/health", {} if host is None else {"Host": host})
+            assert status == 200 and set(body) == {"ok", "version"}, (host, status, body)
+        for page in ({"Host": f"evil.example:{port}"}, {"Host": f"127.0.0.1.nip.io:{port}"},
+                     {"Host": f"192.168.1.5:{port}"}, {"Origin": "https://evil.example"},
+                     {"Origin": "null"}, {"Origin": f"http://127.0.0.1:{port}"}):
+            for method, route, body in (("GET", "/health", None), ("GET", "/api/version", None),
+                                        ("POST", "/notify", note), ("GET", "/nope", None)):
+                status, said = ask(method, route, page, body)
+                assert status == 403 and said == {"error": "not from this PC"}, (page, route, status, said)
+            # a wrong bearer is no bearer
+            status, _ = ask("GET", "/health", {**page, "Authorization": "Bearer nope"})
+            assert status == 403, page
+        assert knocked == [], "a page's POST reached the notify door"
+        # the hook, as notify_hook.post knocks
+        assert ask("POST", "/notify", bearer, note)[0] == 200 and len(knocked) == 1
+        # the pasted line through tailscale serve, and the emulator's road
+        for host in ("pc.tail1234.ts.net", f"10.0.2.2:{port}"):
+            status, body = ask("GET", "/health", {**bearer, "Host": host})
+            assert status == 200 and body["ok"] is True, (host, status)
+            assert ask("GET", "/api/version", {**bearer, "Host": host})[0] == 200, host
+    finally:
+        srv.stop()
+
+
 def test_review_scope_is_live_on_a_running_door() -> None:
     """Settings says a [server] change is live, and a running door kept the
     scope it opened with until the next start."""
@@ -9587,6 +9647,12 @@ def test_the_elevated_line_takes_only_a_real_program() -> None:
         for exe, port in ((r'C:\x" & calc & "y.exe', 8766), (r"C:\there\is\no\such.exe", 8766),
                           (sys.executable, 0), (sys.executable, 70000), ("", 8766)):
             assert phone_mod.open_firewall(exe, port) == "failed", exe
+        # a per-cent sign: cmd.exe expands %NAME% inside the quotes (audit W1),
+        # so not even a file that exists may carry one
+        with tempfile.TemporaryDirectory() as d:
+            expands = Path(d) / "x%COMSPEC%y.exe"
+            expands.write_bytes(b"MZ")
+            assert phone_mod.open_firewall(str(expands), 8766) == "failed"
         status = {"phone": {"program": r'C:\x" & calc & "y.exe', "port": 8766}}
         assert desk_settings.let_it_through(status) == desk_settings.FIREWALL_WORDS["failed"]
         assert ran == [], "a line went to the elevated shell"
@@ -13331,6 +13397,182 @@ def test_the_control_pipe_refuses_a_name_somebody_else_made_first() -> None:
         restore()
     assert control.FILE_FLAG_FIRST_PIPE_INSTANCE == 0x00080000
     assert control.PIPE_REJECT_REMOTE_CLIENTS == win32pipe.PIPE_REJECT_REMOTE_CLIENTS == 8
+
+
+def test_the_control_pipe_is_this_accounts_alone_both_ways() -> None:
+    """2026-12-05 audit W1/N4. The name is machine-global, so the two ends
+    have to prove themselves. The pipe's descriptor names this account and
+    SYSTEM and nobody else (the default gave Everyone and Anonymous read);
+    the desk talks only to a server of its own account — asked of Windows
+    (GetNamedPipeServerProcessId, then that process's user) before one byte
+    is written, so a squatter of another account hears no command, the
+    typed recovery key among them; and it opens with SQOS identification,
+    so even its own server can identify the desk and never act as it."""
+    import os
+
+    import control
+    import win32file
+    import win32pipe
+    import win32security
+
+    seen: list[str] = []
+    restore = _private_pipe(control, "owner")
+    server = control.ControlServer(lambda c, a: seen.append(c) or {"ok": True, "cmd": c})
+    assert server.start()
+    try:
+        # the descriptor: protected, this account and SYSTEM, full stop
+        probe = win32file.CreateFile(control.PIPE_NAME, win32file.GENERIC_READ, 0, None,
+                                     win32file.OPEN_EXISTING, 0, None)
+        try:
+            info = win32security.DACL_SECURITY_INFORMATION
+            sd = win32security.GetSecurityInfo(probe, win32security.SE_KERNEL_OBJECT, info)
+            sddl = win32security.ConvertSecurityDescriptorToStringSecurityDescriptor(
+                sd, win32security.SDDL_REVISION_1, info)
+        finally:
+            win32file.CloseHandle(probe)
+        mine = control._own_sid()
+        assert sddl.startswith("D:P"), sddl
+        aces = re.findall(r"\(([^)]*)\)", sddl)
+        assert sorted(a.split(";")[-1] for a in aces) == sorted([mine, "SY"]), sddl
+        assert ";;;WD)" not in sddl and ";;;AN)" not in sddl, sddl
+        assert control.send("status") == {"ok": True, "cmd": "status"}
+
+        # the client's question, on a real process of another account
+        # (System, pid 4) and on this one
+        class _Pid:
+            def __init__(self, pid):
+                self.pid = pid
+
+            def GetNamedPipeServerProcessId(self, _handle):  # noqa: N802
+                return self.pid
+        assert control._user_of(os.getpid()) == mine
+        assert control._user_of(4) != mine
+        assert control._served_by_us(_Pid(os.getpid()), None) is True
+        assert control._served_by_us(_Pid(4), None) is False
+        # a token that will not open (a copy of ours running elevated): the
+        # pipe's owner, which names this account and no other can name it
+        probe = win32file.CreateFile(control.PIPE_NAME,
+                                     win32file.GENERIC_READ | win32file.GENERIC_WRITE,
+                                     0, None, win32file.OPEN_EXISTING, 0, None)
+        try:
+            assert control._pipe_owner(probe) == mine
+            with _patched(control, "_user_of", lambda pid: None):
+                assert control._served_by_us(win32pipe, probe) is True
+                saved = list(control._OWN_SID)
+                control._OWN_SID[:] = ["S-1-5-21-1-2-3-500"]
+                try:
+                    assert control._served_by_us(win32pipe, probe) is False
+                finally:
+                    control._OWN_SID[:] = saved
+        finally:
+            win32file.CloseHandle(probe)
+
+        # the server is ours, but the desk now thinks it runs as somebody
+        # else: as far as it can tell, a squatter. Nothing is sent.
+        before = list(seen)
+        saved = list(control._OWN_SID)
+        control._OWN_SID[:] = ["S-1-5-21-1-2-3-500"]
+        try:
+            assert control.send("account", do="recover", kind="NOT-A-KEY") is None
+        finally:
+            control._OWN_SID[:] = saved
+        time.sleep(0.2)
+        assert seen == before, "a command went to a server of another account"
+        assert control.send("again") == {"ok": True, "cmd": "again"}
+    finally:
+        server.stop()
+        restore()
+
+    # SQOS: what a server of the desk's own pipe may do with its token
+    restore = _private_pipe(control, "sqos")
+    raw = win32pipe.CreateNamedPipe(
+        control.PIPE_NAME, win32pipe.PIPE_ACCESS_DUPLEX,
+        win32pipe.PIPE_TYPE_MESSAGE | win32pipe.PIPE_READMODE_MESSAGE | win32pipe.PIPE_WAIT,
+        1, 4096, 4096, 0, None)
+    level: list = []
+
+    def serve() -> None:
+        import win32api
+        win32pipe.ConnectNamedPipe(raw, None)
+        win32file.ReadFile(raw, 4096)
+        win32security.ImpersonateNamedPipeClient(raw)
+        try:
+            token = win32security.OpenThreadToken(win32api.GetCurrentThread(),
+                                                  win32security.TOKEN_QUERY, True)
+            level.append(win32security.GetTokenInformation(
+                token, win32security.TokenImpersonationLevel))
+        finally:
+            win32security.RevertToSelf()
+        win32file.WriteFile(raw, b'{"ok": true}')
+        win32file.FlushFileBuffers(raw)
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    try:
+        assert control.send("status", timeout_ms=2000) == {"ok": True}
+        thread.join(5)
+        assert level == [win32security.SecurityIdentification], level
+    finally:
+        win32file.CloseHandle(raw)
+        restore()
+
+
+def test_stuck_clients_and_a_silent_server_hold_nothing_for_good() -> None:
+    """W1 (c): a client that connects and never writes used to hold a
+    listener in ReadFile for ever, and four of them (the whole pool) left
+    the desk with no app. Every server read and write has a deadline now,
+    the pool is wider, and a client whose server takes the command and goes
+    silent gives up too (ANSWER_S) instead of holding the desk's thread."""
+    import control
+    import win32file
+    import win32pipe
+
+    restore = _private_pipe(control, "stuck")
+    server = control.ControlServer(lambda c, a: {"ok": True, "cmd": c})
+    held: list = []
+    with _patched(control, "IO_TIMEOUT_S", 0.4):
+        assert server.start()
+        try:
+            for _ in range(control.ControlServer.INSTANCES):
+                win32pipe.WaitNamedPipe(control.PIPE_NAME, 1000)
+                held.append(win32file.CreateFile(
+                    control.PIPE_NAME, win32file.GENERIC_READ | win32file.GENERIC_WRITE,
+                    0, None, win32file.OPEN_EXISTING, 0, None))
+            assert len(held) == control.ControlServer.INSTANCES >= 8
+            t0 = time.monotonic()
+            assert control.send("status", timeout_ms=4000) == {"ok": True, "cmd": "status"}, \
+                "stuck clients deafened the channel"
+            assert time.monotonic() - t0 < 3.0
+        finally:
+            for handle in held:
+                win32file.CloseHandle(handle)
+            server.stop()
+            restore()
+
+    restore = _private_pipe(control, "silent-server")
+    mute = win32pipe.CreateNamedPipe(
+        control.PIPE_NAME, win32pipe.PIPE_ACCESS_DUPLEX,
+        win32pipe.PIPE_TYPE_MESSAGE | win32pipe.PIPE_READMODE_MESSAGE | win32pipe.PIPE_WAIT,
+        1, 4096, 4096, 0, None)
+    gone = threading.Event()
+
+    def take_and_say_nothing() -> None:
+        win32pipe.ConnectNamedPipe(mute, None)
+        win32file.ReadFile(mute, 4096)
+        gone.wait(10)
+
+    thread = threading.Thread(target=take_and_say_nothing, daemon=True)
+    thread.start()
+    try:
+        with _patched(control, "ANSWER_S", 0.5):
+            t0 = time.monotonic()
+            assert control.send("status", timeout_ms=200) is None
+            assert time.monotonic() - t0 < 3.0, "the desk's thread waited on a silent server"
+    finally:
+        gone.set()
+        thread.join(5)
+        win32file.CloseHandle(mute)
+        restore()
 
 
 def test_stop_works_during_the_model_loading_window() -> None:
@@ -39856,6 +40098,46 @@ def test_a_reading_is_kept_under_the_cards_words_and_can_be_taken_back() -> None
     assert reading.match("Slash Clear", "slash clear")["same"] == 2, "case is not a word"
 
 
+def test_a_reading_id_or_name_never_leaves_corpus_read() -> None:
+    """2026-12-05 audit W5: the `read` verb's id and `forget`'s name come
+    over the pipe and end up in a file name. An id of `..\\x` wrote the
+    recording outside corpus\\read, and a name of `C:x.wav` (no slash, so
+    the old check passed it) dropped the folder from the join. Only the
+    shapes the desk sends are taken, and a name must resolve inside."""
+    import os
+
+    import reading
+
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d) / "read"
+        r = reading.Reading(root, root_of=lambda h: h)
+        for evil in (r"..\outside", "../outside", "C:x", "a b", "x" * 65, "ש"):
+            try:
+                r.arm(evil, "משפט לבדיקה.", hwnd=7)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"armed {evil!r}")
+            assert r.armed_id is None
+            assert r.heard(evil, b"RIFF", 1.0, "משפט") is None
+        assert not list(Path(d).rglob("*.wav")), "a recording was written"
+        assert r.arm("0123abcdef_-K", "משפט לבדיקה.", hwnd=7)["armed"]["id"] == "0123abcdef_-K"
+
+        # forget: a wav beside the folder, and one on the drive's own
+        # current folder, by every name the old check let through
+        outside = Path(d) / "kept.wav"
+        outside.write_bytes(b"RIFF")
+        drive = os.path.splitdrive(d)[0]
+        for name in ("..\\kept.wav", "../kept.wav", f"{drive}kept.wav", "kept .wav",
+                     "pending-k1.wav", "x" * 65 + ".wav"):
+            assert r.forget(name) is False, name
+        assert outside.exists()
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "20261205-101010.wav").write_bytes(b"RIFF")
+        (root / "20261205-101010.json").write_text("{}", "utf-8")
+        assert r.forget("20261205-101010.wav") is True
+
+
 def test_a_reading_is_filed_not_pasted_and_the_app_answers_the_tab() -> None:
     """main.py: a dictation decided at the press to be a reading puts no
     marker up, pastes nothing, and hands the transcript to reading.py —
@@ -39923,6 +40205,13 @@ def test_a_reading_is_filed_not_pasted_and_the_app_answers_the_tab() -> None:
                                              "skip": True})
         assert reply["ok"] and reply["read"] == {"armed": None, "heard": None}
         assert (tmp / "read" / reading.SKIPPED).exists()
+        # audit W5: the id names a file under corpus\read; the verb takes
+        # only the shape the desk sends
+        for evil in (r"..\..\x", "C:x", "a/b", "k" * 65):
+            refused = app.control_command("read", {"do": "arm", "id": evil, "text": card,
+                                                   "hwnd": fake.focus})
+            assert refused["ok"] is False and "sentence id" in refused["error"], (evil, refused)
+        assert app.reading.armed_id is None
         bad = app.control_command("read", {"do": "sideways"})
         assert bad["ok"] is False and "sideways" in bad["error"], bad
         reply = app.control_command("read", {"do": "disarm"})
@@ -61670,6 +61959,69 @@ def test_first_sync_on_a_fresh_pc_pulls_and_does_not_echo():
         config_mod.save({"punctuate.auto": config_mod.defaults_flat()["punctuate.auto"]})
         shutil.rmtree(d, ignore_errors=True)
 
+
+
+def test_the_signin_callback_holds_its_port_alone_and_hears_only_the_browser():
+    """2026-12-05 audit N3: the one-shot sign-in listener was a stock
+    HTTPServer — SO_REUSEADDR on, so a second socket (another account's)
+    could bind the same 127.0.0.1 port beside it — and the first request to
+    /cb won, so anything that found the port could end the sign-in with an
+    error of its own. The socket is exclusive now (through net.bind_alone:
+    sb.py imports no transport), and /cb answers only what the redirect
+    is: a navigation to exactly 127.0.0.1:<port>, no Origin. PKCE already
+    keeps a code that is not ours useless."""
+    import http.client
+    import socket
+
+    import sb
+
+    server, url = sb._listen(5)
+    port = server.server_port
+    assert url == f"http://127.0.0.1:{port}/cb"
+    try:
+        assert server.socket.getsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE) == 1
+        assert server.socket.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR) == 0
+        beside = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            beside.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                beside.bind(("127.0.0.1", port))
+            except OSError:
+                pass
+            else:
+                raise AssertionError("a second socket bound the sign-in's port")
+        finally:
+            beside.close()
+
+        def one(headers: dict, query: str = "error=access_denied") -> int:
+            got: list[int] = []
+
+            def fetch():
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                try:
+                    conn.request("GET", f"/cb?{query}", headers=headers)
+                    got.append(conn.getresponse().status)
+                finally:
+                    conn.close()
+            t = threading.Thread(target=fetch, daemon=True)
+            t.start()
+            server.timeout = 5
+            server.handle_request()
+            t.join(5)
+            return got[0] if got else 0
+
+        sb._Callback.result = {}
+        for page in ({"Host": f"evil.example:{port}"}, {"Host": f"localhost:{port}"},
+                     {"Origin": "https://evil.example"}, {"Sec-Fetch-Mode": "no-cors"},
+                     {"Sec-Fetch-Mode": "cors", "Origin": "null"}):
+            assert one(page) == 403, page
+            assert sb._Callback.result == {}, f"{page} ended the sign-in"
+        assert one({"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site"},
+                   "code=abc") == 200
+        assert sb._Callback.result == {"code": "abc"}
+    finally:
+        sb._Callback.result = {}
+        server.server_close()
 
 
 def test_the_name_is_locked_while_google_is_open_and_start_again_frees_it():

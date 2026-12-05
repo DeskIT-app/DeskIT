@@ -3306,6 +3306,9 @@ class App:
                 # move, so it answers within the poll's patience.
                 do = str(args.get("do", "")).strip().lower()
                 ident = str(args.get("id", "") or "")
+                if ident and not reading_mod.valid_id(ident):
+                    # it names a file under corpus\read (audit W5)
+                    return {"ok": False, "error": "that is not a sentence id"}
                 if do == "arm":
                     return {"ok": True, "read": self.reading.arm(
                         ident, str(args.get("text", "") or ""),
