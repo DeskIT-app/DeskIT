@@ -4053,6 +4053,24 @@ def test_a_real_word_on_the_end_of_the_sound_stays():
                                ("לא", 1.94, 2.0, 0.96)], sound) == 0
     # the same word, doubted: the lone crammed word, dropped
     assert lw.invented_ending(said + [("לא", 1.94, 2.0, 0.45)], sound) == 1
+    # a real short word the decoder half-doubts before it: both stay (the
+    # first clip's "תודה" had no real time, 0.02 s); an empty token after
+    # them is no evidence either
+    louder = audio((1.0, 0.0005), (1.05, 0.04), (0.5, 0.0003))
+    half = [("אמרתי", 1.0, 1.88, 0.98), ("זה", 1.88, 1.94, 0.55),
+            ("לא", 1.94, 2.0, 0.99)]
+    assert lw.invented_ending(half, louder) == 0
+    assert lw.invented_ending(half + [("", 2.0, 2.0, 0.1)], louder) == 0
+    assert lw.invented_ending([("אמרתי", 1.0, 1.91, 0.98),
+                               ("לא", 1.91, 2.0, 0.55),
+                               ("", 2.0, 2.0, 0.1)], louder) == 0
+    # a confident 0.10 s word said over sound at the head of a run over the
+    # quiet stays; the run after it goes
+    head = audio((3.0, 0.0005), (0.88, 0.04), (0.5, 0.0003))
+    assert lw.invented_ending([("אמרתי", 3.0, 3.82, 0.98),
+                               ("לא", 3.82, 3.92, 0.98),
+                               ("תודה", 3.92, 3.94, 0.3),
+                               ("רבה.", 3.94, 3.96, 0.3)], head) == 2
 
     # a confident short word before a crammed ending is not taken with it:
     # the crammed run is counted from its first doubted word
@@ -4089,9 +4107,12 @@ def test_a_real_word_on_the_end_of_the_sound_stays():
 
     # a rolling tail: the walk stays inside the text's own words (the lead
     # belongs to the window before) and leaves the last real one of them
-    tail = [("אני", 1.0, 1.3, 0.99), ("שם", 2.0, 2.2, 0.3)] + ending
+    tail = [("אני", 1.0, 1.3, 0.99), ("זה", 1.9, 2.0, 0.9),
+            ("שם", 2.0, 2.2, 0.3)] + ending
     assert lw.invented_ending(tail, pause) == 3
-    assert lw.invented_ending(tail, pause, own=3) == 2
+    assert lw.invented_ending(tail, pause, own=4) == 3   # "שם" is its own
+    assert lw.invented_ending(tail, pause, own=3) == 2   # its last real one
+    assert lw.invented_ending(tail, pause, own=2) == 2   # "שם" is the lead's
 
     # "the sound ends there": loud for at most DECAY_S after the run, then
     # AFTER_QUIET_S of quiet at least

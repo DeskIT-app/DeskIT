@@ -587,7 +587,11 @@ def _decoder_tally() -> dict:
 # 35,308 real words before the last, 83 were 0.10 s or less AND under 0.5.
 # The review of that change found a real confident short last word ("... לא",
 # 0.06 s, p 0.95, the sound ending 0.05 s after it) dropped by the crammed
-# test on duration alone — which would reverse a sentence — hence CRAMMED_P.
+# test on duration alone — which would reverse a sentence — hence CRAMMED_P;
+# its re-review three more: a real doubted short word before it (NO_TIME_S),
+# an empty token counted as evidence, and a real confident 0.10 s word at
+# the head of a run over the quiet (the 10 ms grid let it in; a head said
+# over sound that the decoder is sure of now leaves the run).
 
 #: Seconds after the end of a squeezed run the sound may still be fading
 #: (the first clip: 0.05 s over the bar after the run, then zero).
@@ -604,6 +608,12 @@ LOW_P = 0.5
 #: squeezed all 0.997 or more, 12 of them ending the sound. The first clip's
 #: "תודה" had 0.518.
 CRAMMED_P = 0.6
+#: ...but a word between LOW_P and CRAMMED_P heads such a run only when the
+#: aligner gave it no real time: at most this long. Of the 20 real squeezed
+#: words under p 0.6 measured 2026-12-05, none was; the first clip's "תודה"
+#: had 0.02 s. (The re-review's "... זה לא", a real 0.06 s "זה" at p 0.55
+#: before a real "לא", stays.)
+NO_TIME_S = 0.03
 
 #: A word the aligner gave less time than this was squeezed. faster-whisper's
 #: word_anomaly_score starts counting under 0.133 s and reaches half a point
@@ -698,14 +708,15 @@ def _anomalous(timed) -> bool:
 
 def _crammed_run(words) -> int:
     """The squeezed run as the crammed test takes it (invented_ending): from
-    its first word the decoder doubts (under CRAMMED_P) to the end -> its
+    its first word the decoder doubts (under LOW_P, or under CRAMMED_P with
+    no real time, NO_TIME_S) to the end -> its
     length, lone marks after it included, when faster-whisper's test calls
     that part anomalous; 0 when there is none. A confident word before the
     doubted one is left out of it, and an empty word is not doubt."""
     run, taken, timed = 0, 0, []
     for word in reversed(words):
-        if _mark(word):
-            run += 1
+        if _mark(word) or not str(word[0]).strip():
+            run += 1                     # an empty word is no evidence
             continue
         try:
             start, end, p = float(word[1]), float(word[2]), float(word[3])
@@ -716,7 +727,7 @@ def _crammed_run(words) -> int:
             break
         run += 1
         timed.append((start, end, p))
-        if p < CRAMMED_P and str(word[0]).strip():
+        if p < LOW_P or (p < CRAMMED_P and length <= NO_TIME_S):
             taken, part = run, len(timed)
     if not taken:
         return 0
@@ -834,7 +845,7 @@ def invented_ending(words, peaks, segments=None, own=None) -> int:
             audio["peaks"], stop, audio["bar"]))
 
     if said_nothing(run, False):
-        found = run
+        found = _without_said_head(words, run, audio["peaks"], audio["bar"])
     elif said_nothing(crammed, True):
         found = crammed
     else:
@@ -842,6 +853,25 @@ def invented_ending(words, peaks, segments=None, own=None) -> int:
     if not any(str(w[0]).strip() for w in words[-found:] if not _mark(w)):
         return found                     # empty tokens: no word to walk from
     return _walk_back(words, found, audio["peaks"], audio["bar"], own)
+
+
+def _without_said_head(words, run: int, peaks, bar: float) -> int:
+    """A run found over the quiet without its leading words the decoder is
+    sure of (CRAMMED_P) that were said over sound -> the run that is
+    left: "... אמרתי לא תודה רבה." with a real 0.10 s "לא" at p 0.98 at the
+    head of the squeezed run over the quiet (the re-review, 2026-12-05)."""
+    while run > 1:
+        head = words[-run]
+        if _mark(head) or not str(head[0]).strip():
+            return run
+        try:
+            if float(head[3]) < CRAMMED_P or _quiet_under(
+                    peaks, float(head[1]), float(head[2]), bar) is not False:
+                return run
+        except (TypeError, ValueError, IndexError):
+            return run
+        run -= 1
+    return run
 
 
 def _walk_back(words, run: int, peaks, bar: float, own=None) -> int:
