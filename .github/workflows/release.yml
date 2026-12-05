@@ -72,6 +72,9 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: ${{ env.NODE_VERSION }}
+          # no Actions cache in the job whose output ships (said, not left
+          # to package.json having no packageManager field)
+          package-manager-cache: false
 
       - name: Build the pages
         working-directory: web
@@ -259,19 +262,24 @@ jobs:
     defaults:
       run:
         shell: pwsh
-    env:
-      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}   # read by step 10b's `if`
+    # No secret at job level (audit 2026-12-05, C4): SIGNPATH_API_TOKEN is
+    # read by step 10b's two steps alone, every other step runs without it.
     steps:
       # 0. checkout — the tag and VERSION must agree
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
 
+      # the ref's name reaches the script as data, through env, never as
+      # text spliced into it (a ref name may hold "$(...)")
       - name: VERSION matches the tag
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
-          if ("${{ github.ref_type }}" -eq "tag") {
-            $tag = "${{ github.ref_name }}"
+          if ($env:REF_TYPE -eq "tag") {
+            $tag = $env:REF_NAME
             if ($tag -ne "v$version") { throw "tag $tag but VERSION says $version" }
           }
           "version=$version" >> $env:GITHUB_OUTPUT
@@ -308,11 +316,21 @@ jobs:
       # 1. wheelhouse — every wheel by hash, binary only, nothing compiled
       - name: Wheelhouse
         run: |
-          # the pip the lock pins (requirements.lock), not whatever is newest
-          python -m pip install pip==26.2.1
+          # the pip the lock pins (requirements.lock), not whatever is newest,
+          # and by its hashes there: this pip then checks every other wheel,
+          # so it is the one file that must not come by version alone
+          # (audit 2026-12-05, C4/D4). Its lines are cut out of the lock, so
+          # the lock stays the one place pip's version and hashes live.
+          $lock = Get-Content requirements.lock -Raw
+          if ($lock -notmatch '(?m)^pip==[^\r\n]*(\r?\n[ \t]+--hash=sha256:[0-9a-f]{64}[^\r\n]*)+') { throw "requirements.lock pins no pip with hashes" }
+          $pipLock = Join-Path $env:RUNNER_TEMP pip.lock
+          Set-Content -Path $pipLock -Value $Matches[0] -Encoding ascii
+          python -m pip install --require-hashes --no-deps --only-binary=:all: -r $pipLock
+          if ($LASTEXITCODE) { throw "pip from requirements.lock failed" }
           python -m pip download -r requirements.lock --require-hashes --no-deps --only-binary=:all: `
             --platform win_amd64 --python-version 3.11 --implementation cp --abi cp311 `
             --dest wheels
+          if ($LASTEXITCODE) { throw "the wheelhouse download failed" }
           Get-ChildItem wheels | Measure-Object -Property Length -Sum | ForEach-Object { "wheels: $($_.Count) files, $([math]::Round($_.Sum / 1MB)) MB" }
 
       # 0b. the guide's generated pages (chapter 14.6): a release whose
@@ -355,6 +373,38 @@ jobs:
             if (-not (Test-Path "stage/python/$f")) { throw "$f missing from the runner's Python" }
           }
           Get-ChildItem -Recurse stage/python -Include __pycache__ -Directory | Remove-Item -Recurse -Force
+          # D9 (audit 2026-12-05): the runner's Tk is not a hashed download,
+          # so what was copied is held to what every release so far shipped:
+          # the three binaries signed by the Python Software Foundation, and
+          # the whole Tcl/Tk tree (tcl\, Lib\tkinter\, the binaries) to one
+          # SHA-256 over its sorted "sha256  path" lines, pinned in
+          # packaging/tk-tree.sha256 (taken from v1.0.10's MANIFEST.sha256).
+          # A new runner image with another 3.11.9 build stops here: look at
+          # what changed before re-pinning the digest this step prints.
+          foreach ($f in "_tkinter.pyd", "tcl86t.dll", "tk86t.dll") {
+            $sig = Get-AuthenticodeSignature "stage/python/$f"
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Python Software Foundation(,|$)') {
+              throw "$f is not signed by the Python Software Foundation: $($sig.Status) $($sig.SignerCertificate.Subject)"
+            }
+          }
+          $root = (Resolve-Path stage/python).Path
+          $files = @(Get-ChildItem -Recurse -File "$root/tcl", "$root/Lib/tkinter")
+          foreach ($f in "_tkinter.pyd", "tcl86t.dll", "tk86t.dll", "zlib1.dll") {
+            if (Test-Path "$root/$f") { $files += Get-Item "$root/$f" }
+          }
+          $tree = @{}
+          foreach ($f in $files) {
+            $rel = $f.FullName.Substring($root.Length + 1).Replace('\', '/')
+            if ("/$rel" -match '/__pycache__/') { continue }
+            $tree[$rel] = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+          }
+          $paths = [string[]]$tree.Keys
+          [Array]::Sort($paths, [StringComparer]::Ordinal)
+          $text = -join ($paths | ForEach-Object { "$($tree[$_])  $_`n" })
+          $got = -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($text)) | ForEach-Object { $_.ToString("x2") })
+          $want = ((Get-Content packaging/tk-tree.sha256 -Raw).Trim() -split "\s+")[0].ToLower()
+          if ($got -ne $want) { throw "the runner's Tcl/Tk tree ($($paths.Count) files) hashes to $got, packaging/tk-tree.sha256 pins $want" }
+          Write-Host "Tcl/Tk: $($paths.Count) files, tree SHA-256 $got"
 
       # 4. pth — the committed one, so the interpreter sees Lib\ and site-packages
       - name: python311._pth
@@ -386,10 +436,12 @@ jobs:
       #      asset, never in the installer. A tag cannot get here without
       #      it; a dry run without the secrets writes none.
       - name: The keyboard this build names
+        env:
+          REF_TYPE: ${{ github.ref_type }}
         run: |
           $sha = "${{ needs.signing.outputs.apk_sha256 }}"
           if (-not $sha) {
-            if ("${{ github.ref_type }}" -eq "tag") { throw "no signed keyboard: no release without it" }
+            if ($env:REF_TYPE -eq "tag") { throw "no signed keyboard: no release without it" }
             Write-Host "::warning::no signed keyboard in this dry run: keyboard.json not written"
             exit 0
           }
@@ -428,8 +480,11 @@ jobs:
       - name: THIRD-PARTY-NOTICES.txt
         run: |
           # exact versions, the whole closure (pip-licenses 5.5.5 needs prettytable,
-          # which needs wcwidth; resolved 2026-11-10)
-          python -m pip install pip-licenses==5.5.5 prettytable==3.18.0 wcwidth==0.9.4
+          # which needs wcwidth; resolved 2026-11-10), each file by its hash
+          # in packaging/build-tools.lock (audit 2026-12-05, C4/D4): this
+          # runs before the manifest, in the job that writes stage\
+          python -m pip install --require-hashes --no-deps --only-binary=:all: -r packaging/build-tools.lock
+          if ($LASTEXITCODE) { throw "the notice tools did not install from packaging/build-tools.lock" }
           pip-licenses --python stage/python/python.exe --with-license-file --with-urls `
             --with-authors --format=plain-vertical --output-file generated-notices.txt
           $header = "THIRD-PARTY NOTICES for DeskIT $env:DESKIT_VERSION, built $(Get-Date -Format yyyy-MM-dd)`n" +
@@ -491,13 +546,16 @@ jobs:
         run: Set-Content -Path stage/CHANNEL -Value github -NoNewline -Encoding ascii
 
       # 10. inno — the runner image ships Inno Setup 6; the script takes the
-      #     version, its four-part Windows form, the stage and the output dir
+      #     version, its four-part Windows form, the stage and the output dir.
+      #     No fallback install: an unpinned Chocolatey package of Inno Setup
+      #     here would put an unchecked compiler in front of every user's
+      #     installer (audit 2026-12-05, C4/D11). An image without Inno
+      #     Setup stops the build, and the fix is a pinned, hashed install.
       - name: Installer
         run: |
           python dev/make_wizard_images.py --out packaging/wizard --version "${{ steps.version.outputs.version }}"
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y | Out-Null }
-          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found" }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found: this runner image has no Inno Setup 6 (no unpinned fallback install)" }
           $version = "${{ steps.version.outputs.version }}"
           $core = ($version -split '-')[0]
           $beta = if ($version -match '-beta\.(\d+)$') { $Matches[1] } else { '0' }
@@ -515,9 +573,20 @@ jobs:
       #      SIGNPATH_API_TOKEN and the repository variables
       #      SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG,
       #      SIGNPATH_POLICY_SLUG. CODE_SIGNING_POLICY.md is the page
-      #      SignPath reads. Not on a dry run.
+      #      SignPath reads. Not on a dry run. The token is read by two
+      #      steps only: this one, which says whether it is set (a secret
+      #      cannot stand in an `if:`), and the signing request.
+      - name: Is SignPath set up
+        id: signpath
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        run: |
+          $ready = if ($env:SIGNPATH_API_TOKEN) { "true" } else { "false" }
+          "ready=$ready" >> $env:GITHUB_OUTPUT
+          Write-Host "SignPath token set: $ready"
+
       - name: Unsigned installer as a run artifact
-        if: ${{ github.ref_type == 'tag' && env.SIGNPATH_API_TOKEN != '' }}
+        if: ${{ github.ref_type == 'tag' && steps.signpath.outputs.ready == 'true' }}
         id: unsigned
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -526,7 +595,7 @@ jobs:
           retention-days: 3
 
       - name: SignPath signing request
-        if: ${{ github.ref_type == 'tag' && env.SIGNPATH_API_TOKEN != '' }}
+        if: ${{ github.ref_type == 'tag' && steps.signpath.outputs.ready == 'true' }}
         uses: signpath/github-action-submit-signing-request@ced31329c0317e779dad2eec2a7c3bb46ea1343e # v1
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -539,7 +608,7 @@ jobs:
           output-artifact-directory: signed
 
       - name: The signed installer takes the unsigned one's place
-        if: ${{ github.ref_type == 'tag' && env.SIGNPATH_API_TOKEN != '' }}
+        if: ${{ github.ref_type == 'tag' && steps.signpath.outputs.ready == 'true' }}
         run: |
           $version = "${{ steps.version.outputs.version }}"
           $signed = Get-ChildItem signed -Recurse -Filter "DeskIT-Setup-$version.exe" | Select-Object -First 1
@@ -551,6 +620,8 @@ jobs:
 
       # 11. sha + latest.json — the forms the guide and the Update card read
       - name: SHA-256 and latest.json
+        env:
+          REF_TYPE: ${{ github.ref_type }}
         run: |
           $version = "${{ steps.version.outputs.version }}"
           $exe = "dist/DeskIT-Setup-$version.exe"
@@ -576,7 +647,7 @@ jobs:
             $latest.apk_url = "https://github.com/${{ github.repository }}/releases/download/v$version/$apk"
             $latest.apk_sha256 = $apkSha
             $latest.ime_version_code = [int]"${{ needs.signing.outputs.version_code }}"
-          } elseif ("${{ github.ref_type }}" -eq "tag") { throw "no signed keyboard: latest.json would name none" }
+          } elseif ($env:REF_TYPE -eq "tag") { throw "no signed keyboard: latest.json would name none" }
           $latest | ConvertTo-Json | Set-Content -Path dist/latest.json -Encoding utf8
           Copy-Item stage/MANIFEST.sha256 dist/MANIFEST.sha256
           # The same bytes under a name without the version, so the site's
@@ -677,6 +748,9 @@ jobs:
             dist/THIRD-PARTY-NOTICES.txt
             dist/DeskIT-*.cdx.json
           if-no-files-found: error
+          # the release job takes it within minutes; a dry run's stage is
+          # looked at the same week (audit 2026-12-05, C5: it was 90 days)
+          retention-days: 14
 
   # 8, 13-14. The one job that may write: it attests (id-token,
   # attestations) and creates the DRAFT release (contents). It installs
@@ -727,9 +801,11 @@ jobs:
 
       # 8a. attest — the manifest's provenance, what the FAQ's "read the
       #     build attestation" line points to (D12 lock 5). GitHub signs
-      #     attestations for public repositories; a private one skips.
+      #     attestations for public repositories; a private one skips. Only
+      #     a tag is attested: a dry run from a branch is not a release, and
+      #     its files must not verify like one (audit 2026-12-05, C5).
       - name: Attest MANIFEST.sha256
-        if: ${{ !github.event.repository.private }}
+        if: ${{ github.ref_type == 'tag' && !github.event.repository.private }}
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: dist/MANIFEST.sha256
@@ -737,13 +813,13 @@ jobs:
       # 8b. attest — the installer itself (it passed the smoke test in the
       #     stage job), then the SBOM of what is inside it
       - name: Attest the installer
-        if: ${{ !github.event.repository.private }}
+        if: ${{ github.ref_type == 'tag' && !github.event.repository.private }}
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: dist/DeskIT-Setup-${{ needs.stage.outputs.version }}.exe
 
       - name: Attest the SBOM
-        if: ${{ !github.event.repository.private }}
+        if: ${{ github.ref_type == 'tag' && !github.event.repository.private }}
         uses: actions/attest-sbom@bd218ad0dbcb3e146bd073d1d9c6d78e08aa8a0b # v2
         with:
           subject-path: dist/DeskIT-Setup-${{ needs.stage.outputs.version }}.exe
@@ -805,7 +881,7 @@ jobs:
             "Code signing policy: https://github.com/$repo/blob/main/CODE_SIGNING_POLICY.md",
             $prevLine,
             "Install: download ``DeskIT-Setup-$version.exe`` from this page and run it.",
-            "", "**Verify this download.** In PowerShell, run ``Get-FileHash .\DeskIT-Setup.exe -Algorithm SHA256`` and compare the result with the SHA-256 above. Then run ``gh attestation verify DeskIT-Setup.exe --repo $repo`` to check that GitHub's build, from this repository, made the file."
+            "", "**Verify this download.** In PowerShell, run ``Get-FileHash .\DeskIT-Setup.exe -Algorithm SHA256`` and compare the result with the SHA-256 above. Then run ``gh attestation verify DeskIT-Setup.exe --repo $repo --source-ref refs/tags/v$version --cert-identity https://github.com/$repo/.github/workflows/release.yml@refs/tags/v$version`` to check that GitHub's release build, from this tag of this repository, made the file."
           ) -join "`n"
           [IO.File]::WriteAllText("dist/notes.md", $body, (New-Object Text.UTF8Encoding $false))
           Get-Content dist/notes.md

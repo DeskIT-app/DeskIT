@@ -46593,8 +46593,12 @@ def test_release_workflow_has_every_step():
         page = (REPO / "docs" / lang / "06-phone.md").read_text("utf-8")
         assert "{#installing-the-keyboard}" in page, lang
     assert "contents: write" in by["release"] and "pip install" not in by["release"]
-    # pip: exact versions only, in the stage job
-    assert "pip-licenses==" in yml and "pip install --upgrade" not in yml
+    # pip: exact versions only, in the stage job, each file by its hash
+    # (audit 2026-12-05, C4/D4: the notice tools came by version alone)
+    assert "pip install --upgrade" not in yml
+    assert "--require-hashes --no-deps --only-binary=:all: -r packaging/build-tools.lock" in by["stage"]
+    tools = (REPO / "packaging" / "build-tools.lock").read_text("utf-8")
+    assert "\npip-licenses==" in tools and "\nprettytable==" in tools and "\nwcwidth==" in tools
     sb = (REPO / "packaging" / "make_sbom.py").read_text("utf-8")
     assert "CycloneDX" in sb and "importlib" in sb
     winget = (REPO / ".github" / "workflows" / "winget.yml").read_text("utf-8")
@@ -46649,6 +46653,119 @@ def test_every_third_party_action_is_pinned_to_a_commit():
     ci = (wf / "ci.yml").read_text("utf-8")
     assert ci.count("github.event.pull_request.head.repo.full_name != github.repository") == 2
     assert "push:" in ci and "pull_request:" in ci
+
+
+def test_the_workflows_run_nothing_unpinned_and_splice_no_ref_into_a_script():
+    """The 2026-12-05 security audit's CI items, held: every workflow says
+    its own token rights (C6) and no checkout leaves the token in
+    .git/config; a ref, a tag or an input reaches a script through env and
+    never as text spliced into it (C6); the build's tools come by hash —
+    pip from requirements.lock's own lines, the notice tools from
+    packaging/build-tools.lock, no unpinned choco fallback, the token for
+    SignPath on two steps only (C4/D4/D11); the runner's Tcl/Tk tree is
+    held to a pinned digest and the PSF's signature (D9); only a tag is
+    attested and the notes verify against the tag and the workflow (C5);
+    ci.yml's requests is hashed (C8/D5); wingetcreate is one release by its
+    SHA-256 (C7); and the shipped Python set is audited weekly by a pinned
+    osv-scanner with an ignore list whose every entry has a reason and an
+    end date (C9/D6/D8)."""
+    import tomllib
+    import yaml
+
+    gh = REPO / ".github"
+    wf = gh / "workflows"
+    spliced = ("github.ref_name", "github.head_ref", "github.event.release.tag_name",
+               "github.event.release.assets", "inputs.tag", "github.event.pull_request.title")
+    for f in sorted(wf.glob("*.yml")):
+        text = f.read_text("utf-8")
+        assert re.search(r"^permissions:", text, re.M), f"{f.name} leaves its token to the repo default"
+        doc = yaml.safe_load(text)
+        for job_name, job in doc["jobs"].items():
+            for step in job.get("steps", []):
+                if str(step.get("uses", "")).startswith("actions/checkout@"):
+                    assert (step.get("with") or {}).get("persist-credentials") is False, \
+                        f"{f.name}:{job_name} keeps the token in .git/config"
+                run = step.get("run", "")
+                for expr in spliced:
+                    assert not re.search(r"\$\{\{[^}]*" + re.escape(expr), run), \
+                        f"{f.name}:{job_name}:{step.get('name')} splices {expr} into its script"
+    # pages: the right to publish is the deploy job's alone
+    pages = yaml.safe_load((wf / "pages.yml").read_text("utf-8"))
+    assert pages["permissions"] == {"contents": "read"}, pages["permissions"]
+    assert pages["jobs"]["build"]["permissions"] == {"contents": "read", "pages": "read"}
+    assert pages["jobs"]["deploy"]["permissions"] == {"contents": "read", "pages": "write", "id-token": "write"}
+    # release.yml: tools by hash, no fallback, SignPath on two steps, Tk pinned
+    rel_text = (wf / "release.yml").read_text("utf-8")
+    rel = yaml.safe_load(rel_text)
+    stage = rel["jobs"]["stage"]
+    assert "env" not in stage or "SIGNPATH_API_TOKEN" not in str(stage["env"]), "a secret at job level"
+    assert rel_text.count("secrets.SIGNPATH_API_TOKEN") == 2, "SignPath's token on more than its two steps"
+    assert "choco install" not in rel_text and "aka.ms/" not in rel_text
+    assert not re.search(r"pip install [^\n]*\bpip==", rel_text), "pip installed by version alone"
+    wheelhouse = next(s["run"] for s in stage["steps"] if s.get("name") == "Wheelhouse")
+    assert "requirements.lock" in wheelhouse and "--require-hashes --no-deps --only-binary=:all: -r $pipLock" in wheelhouse
+    lock = (REPO / "requirements.lock").read_text("utf-8")
+    pin = re.search(r"(?m)^pip==[^\n]*(\n[ \t]+--hash=sha256:[0-9a-f]{64}[^\n]*)+", lock)
+    assert pin and pin.group(0).count("--hash=") >= 1, "requirements.lock pins no pip with hashes"
+    for path in ("packaging/build-tools.lock", "dev/test-requirements.lock"):
+        body = (REPO / path).read_text("utf-8")
+        reqs = re.findall(r"(?m)^([A-Za-z0-9_.-]+)==(\S+) \\\n((?:[ \t]+--hash=sha256:[0-9a-f]{64}(?: \\)?\n)+)", body)
+        names = [r[0] for r in reqs]
+        assert names and len(names) == len(re.findall(r"(?m)^[A-Za-z0-9_.-]+==", body)), path
+        assert all(r[2].count("--hash=sha256:") >= 1 for r in reqs), path
+        if path.startswith("packaging"):
+            assert sorted(names) == ["pip-licenses", "prettytable", "wcwidth"], names
+        else:
+            assert sorted(names) == ["charset-normalizer", "requests", "urllib3"], names
+            for product in ("certifi", "idna"):   # the product's own pins, never a second one
+                assert f"\n{product}==" in lock and f"{product}==" not in body, product
+    tk = next(s["run"] for s in stage["steps"] if s.get("name") == "Tcl/Tk")
+    assert "Get-AuthenticodeSignature" in tk and "O=Python Software Foundation" in tk
+    assert "packaging/tk-tree.sha256" in tk and "[StringComparer]::Ordinal" in tk
+    assert re.fullmatch(r"[0-9a-f]{64}", (REPO / "packaging" / "tk-tree.sha256").read_text("utf-8").split()[0])
+    released = rel["jobs"]["release"]
+    for step in released["steps"]:
+        if "attest" in str(step.get("uses", "")):
+            assert "github.ref_type == 'tag'" in step["if"], step.get("name")
+    assert ("--source-ref refs/tags/v$version --cert-identity "
+            "https://github.com/$repo/.github/workflows/release.yml@refs/tags/v$version") in rel_text
+    staged = [s for s in stage["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@")
+              and "DeskIT-${{" in s["with"]["name"]]
+    assert staged and all(s["with"].get("retention-days") for s in staged)
+    # ci.yml: the suite's requests by hash, nothing installed by name alone
+    ci = (wf / "ci.yml").read_text("utf-8")
+    for line in ci.splitlines():
+        if re.search(r"\bpip install\b", line):
+            assert "--require-hashes --no-deps --only-binary=:all: -r" in line, line
+    assert "-r dev/test-requirements.lock" in ci
+    # winget: no rights, one wingetcreate release by its SHA-256
+    winget = (wf / "winget.yml").read_text("utf-8")
+    assert re.search(r"^permissions: \{\}$", winget, re.M) and "aka.ms" not in winget
+    assert re.search(r'WINGETCREATE_URL: "https://github\.com/microsoft/winget-create/releases/download/v[\d.]+/wingetcreate\.exe"', winget)
+    assert re.search(r'WINGETCREATE_SHA256: "[0-9a-f]{64}"', winget) and "Get-FileHash wingetcreate.exe" in winget
+    assert winget.index("WINGET_TOKEN is not set") < winget.index("Invoke-WebRequest"), "dormant first"
+    # the weekly audit of the shipped set
+    audit = (wf / "dependency-audit.yml").read_text("utf-8")
+    doc = yaml.safe_load(audit)
+    on = doc[True] if True in doc else doc["on"]      # YAML 1.1 reads `on:` as True
+    assert on["schedule"][0]["cron"] and set(on["pull_request"]["paths"]) == {"requirements.lock", "packs.lock"}
+    assert re.search(r'OSV_SCANNER_SHA256: "[0-9a-f]{64}"', audit) and "sha256sum -c -" in audit
+    for must in ("--config=.github/osv-scanner.toml", "requirements.txt:requirements.lock",
+                 "packs-requirements.txt", "requirements.txt:packaging/build-tools.lock"):
+        assert must in audit, must
+    ignores = tomllib.loads((gh / "osv-scanner.toml").read_text("utf-8"))["IgnoredVulns"]
+    assert ignores
+    import datetime
+    for entry in ignores:
+        assert re.fullmatch(r"(GHSA|PYSEC|CVE)-[\w-]+", entry["id"]), entry
+        assert len(entry.get("reason", "")) > 40, entry["id"]
+        assert isinstance(entry.get("effectiveUntil"), datetime.date), entry["id"]
+    assert not {"PYSEC-2026-4320", "GHSA-6q48-6c7w-9gw2"} & {e["id"] for e in ignores}, \
+        "certifi's compromised-root advisory is fixed by a bump, never accepted"
+    dependabot = (gh / "dependabot.yml").read_text("utf-8")
+    for eco in ('"github-actions"', '"npm"', '"gradle"'):
+        assert f"package-ecosystem: {eco}" in dependabot, eco
+    assert len(re.findall(r"(?m)^    cooldown:\n      default-days: \d+$", dependabot)) == 3
 
 
 def test_sbom_script_lists_the_staged_distributions():
@@ -49521,10 +49638,18 @@ def test_dictation_never_hands_faster_whisper_a_file():
     assert mn.index('packs_mod.activate("recording")') < mn.index("firstrun.run("), "the pack after the model"
     # every pip that reads the lock says --no-deps: the download and the
     # stage install in both builds, and release.yml's third — the runner's
-    # own Python before the guide check (dry run #1, 2026-09-18)
-    for name, pips in ((".github/workflows/release.yml", 3), ("packaging/build_local.ps1", 2)):
-        text = (REPO / name).read_text("utf-8")
-        assert text.count("--no-deps") == pips, f"{name}: the lock is installed with dependencies"
+    # own Python before the guide check (dry run #1, 2026-09-18). Since the
+    # 2026-12-05 audit (C4/D4) release.yml has two more, pip itself and the
+    # notice tools, and EVERY pip command there is hashed and dependency-free:
+    # a version alone is not a file.
+    text = (REPO / "packaging" / "build_local.ps1").read_text("utf-8")
+    assert text.count("--no-deps") == 2, "build_local.ps1: the lock is installed with dependencies"
+    rel = (REPO / ".github" / "workflows" / "release.yml").read_text("utf-8")
+    pips = [c for c in re.sub(r"`\n\s*", " ", rel).splitlines() if re.search(r"\bpip (install|download)\b", c)]
+    assert len(pips) == 5, pips
+    for cmd in pips:
+        assert "--no-deps" in cmd and "--require-hashes" in cmd and " -r " in cmd, cmd
+    assert rel.count("-r requirements.lock") == 3, "the lock is not read by all three"
     # CI proves the lock on every push: the same install as the build,
     # av the way packs.py fetches it, and pip's own word that the set is
     # closed (2026-09-18, after PR 26).
