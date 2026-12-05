@@ -839,7 +839,7 @@ def network_profiles() -> str:
     otherwise, so most people are there."""
     try:
         said = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+            [paths.powershell(), "-NoProfile", "-NonInteractive", "-Command",
              "(Get-NetConnectionProfile).NetworkCategory"],
             capture_output=True, encoding="utf-8", errors="replace", timeout=15,
             check=False, creationflags=_NO_WINDOW).stdout or ""
@@ -951,11 +951,14 @@ def open_firewall(exe: str, port: int) -> str:
     ``exe`` came over the pipe and goes into a line an elevated cmd.exe runs
     behind the person's yes, so a quote in it would be a command of its own,
     with their yes on it: a program is a file that exists, and no file name
-    holds a quote."""
+    holds a quote. Nor a per-cent sign: cmd.exe expands %NAME% even inside
+    the quotes, so one would put a variable's value into that line (audit
+    W1). The desk takes `exe` only from an app of its own account now."""
     buf = ctypes.create_unicode_buffer(260)
     n = ctypes.WinDLL("kernel32").GetSystemDirectoryW(buf, len(buf))
     system = buf.value[:n]
-    if not (system and exe and 0 < int(port) < 65536) or '"' in exe or not os.path.isfile(exe):
+    if not (system and exe and 0 < int(port) < 65536) or '"' in exe or "%" in exe \
+            or not os.path.isfile(exe):
         return "failed"
     line = firewall_line(os.path.join(system, "netsh.exe"), exe, port, network_profiles(),
                          block_rules(exe))

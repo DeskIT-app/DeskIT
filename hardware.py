@@ -103,7 +103,7 @@ def nvidia_smi(timeout: float = 5.0) -> tuple[int, str] | None:
     """(vram_mb, driver) of the first NVIDIA card, or None without one."""
     try:
         done = subprocess.run(
-            ["nvidia-smi", "--query-gpu=memory.total,driver_version",
+            [paths.nvidia_smi(), "--query-gpu=memory.total,driver_version",
              "--format=csv,noheader,nounits"],
             capture_output=True, timeout=timeout, creationflags=CREATE_NO_WINDOW,
             encoding="utf-8", errors="replace")
@@ -192,7 +192,7 @@ def hebrew_voice(timeout: float = 8.0) -> str:
     """The display name of a he-IL WinRT voice, or ''."""
     try:
         done = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", _VOICES_PS],
+            [paths.powershell(), "-NoProfile", "-NonInteractive", "-Command", _VOICES_PS],
             capture_output=True, timeout=timeout, creationflags=CREATE_NO_WINDOW,
             encoding="utf-8", errors="replace")
         return (done.stdout or "").strip().splitlines()[0].strip() if (done.stdout or "").strip() else ""

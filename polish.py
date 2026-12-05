@@ -179,6 +179,7 @@ import re
 import threading
 import time
 
+from cleanup import no_new_marks
 from transcribers.base import RateLimitError, TranscriptionError
 # _WORD and _PREFIX are vocab's own: the guard below must agree with the
 # learner about what a word is and which letters may be glued on in front.
@@ -909,6 +910,11 @@ class Polisher:
                 for before, after, why in undone:
                     transcript_log.info("POLISH-UNDONE | %s | %s || %s | %s",
                                         backend.name, before, after, why)
+            # The third, under both: no line break, tab, control or
+            # invisible mark the dictation did not have (cleanup.no_new_marks,
+            # 2026-12-05 audit L1) - _is_safe and the per-word check above
+            # compare words, and a line break pasted into a console is Enter.
+            candidate = no_new_marks(text, candidate)
             if candidate.strip() == text.strip():
                 return text, None          # nothing to say about a no-op
             return candidate.strip(), backend.name

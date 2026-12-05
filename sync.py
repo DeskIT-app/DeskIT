@@ -128,13 +128,114 @@ def settings_payload(overrides: dict[str, object]) -> dict[str, object]:
     return out
 
 
+#: Keys a pull never APPLIES: their value steers what this PC sends, says
+#: or switches on — text that goes into a model's prompt, which provider or
+#: model a request goes to, a device, an act with no press behind it, this
+#: machine's graphics card, a card's keys or position, a Ctrl+C in a
+#: terminal (security audit 2026-12-05, A3 and L2). The blob is plaintext
+#: and any session of the account, or the server, can write it, so a value
+#: that arrives for one of these is ignored and this PC keeps its own.
+#:
+#: TWO STEPS, because a copy from before reads the blob the old way (last
+#: writer wins on the WHOLE blob: a key missing from it is reset to its
+#: default there), and the owner's installed copy shares an account with
+#: his Dev copy:
+#:   1.0.11  a PC still PUSHES every one of these exactly as before
+#:           (syncable() and settings_payload() are unchanged), so a
+#:           1.0.8-1.0.10 copy that pulls sees no change at all; but no
+#:           1.0.11+ copy ever applies one (applies(), merge_settings()),
+#:           which closes the attack for every copy that has it.
+#:           translate.target is also held to translate.LANGUAGES at the
+#:           prompt, whatever the file says.
+#:   1.0.12  once no copy older than 1.0.11 signs in (devices.app_version
+#:           and last_seen, read on the live project before that release),
+#:           the push stops too: settings_payload() filters by applies()
+#:           instead of syncable(), and then vocab.terms (the names a
+#:           person mentions, audit P7) is no longer readable in the
+#:           plaintext blob. Until then it is, as it was before.
+#:
+#:   the prompts       translate.target (put into the translate system
+#:                     prompt word for word), vocab.terms (the decoder's seed
+#:                     hotwords), vocab.max_terms and vocab.hebrew_after_hits
+#:                     (how many, and which, learned words reach the
+#:                     decoder's prompt: the second is the guard against
+#:                     one-hit Hebrew phrases inventing words, AGENTS.md)
+#:   the providers     by their shape, below: every *.prefer (which
+#:                     provider goes first; "ollama" is the person's choice
+#:                     that the text stays on this PC), every model id
+#:                     (*_model, *.model, *.models: one provider's id goes
+#:                     into the request's path), every *_fallback and
+#:                     cold_to_* (each adds a second provider as a
+#:                     destination); and lookup.keep_alive, how long the
+#:                     local model holds this machine's graphics card
+#:   the devices       capture.audio (the microphone on every screen
+#:                     recording), camera.size and camera.fps (what this
+#:                     camera is asked for), visual_qa.voice (a voice
+#:                     installed on this PC, an argument to PowerShell)
+#:   no press          visual_qa.auto_send (a spoken question goes to the
+#:                     model with the screen, unconfirmed), and
+#:                     visual_qa.echo_to_field (it is also typed into the
+#:                     field that has the focus)
+#:   this machine      the whole [room] section (this graphics card and the
+#:                     games on it: a forged number unloads the models), a
+#:                     card's own keys (*_key: review.accept_key ...) and its
+#:                     position (card_x, card_y)
+#:   a terminal        lookup.skip_consoles (false turns the lookup key's
+#:                     copy into a real Ctrl+C, which stops what runs there)
+#: Each key that is still applied was read one by one the same day; the
+#: reasoning is in the audit's fix note (fix-sec-server.md). This module
+#: names no provider (test_sb_imports_are_narrow), which is one reason the
+#: provider keys go by their shape; the other is that a NEW key of these
+#: shapes is never applied either, whatever its section.
+STEERS: frozenset[str] = frozenset({
+    "translate.target", "vocab.terms", "vocab.max_terms", "vocab.hebrew_after_hits",
+    "lookup.keep_alive", "capture.audio", "camera.size", "camera.fps", "visual_qa.voice",
+    "visual_qa.auto_send", "visual_qa.echo_to_field", "lookup.skip_consoles",
+})
+#: The shapes: a whole section...
+STEERING_SECTIONS: frozenset[str] = frozenset({"room"})
+#: ...a last segment that IS one of these...
+STEERING_LAST: frozenset[str] = frozenset({
+    "prefer", "model", "models", "target", "terms", "voice", "audio",
+    "keep_alive", "auto_send", "card_x", "card_y",
+})
+#: ...that ends with one of these...
+STEERING_SUFFIXES: tuple[str, ...] = ("_model", "_models", "_prefer", "_voice", "_fallback",
+                                      "_key")
+#: ...or that starts with one of these.
+STEERING_PREFIXES: tuple[str, ...] = ("cold_to_",)
+
+
+def steers(key: str) -> bool:
+    """Does this key's value steer a prompt, a provider, a device, an act
+    without a press, this machine or a terminal (``STEERS`` and its
+    shapes)? A value that arrives for such a key is never applied."""
+    key = str(key).strip()
+    if key in STEERS:
+        return True
+    section, _, rest = key.partition(".")
+    if rest and section in STEERING_SECTIONS:
+        return True
+    last = key.rsplit(".", 1)[-1]
+    return (last in STEERING_LAST or last.endswith(STEERING_SUFFIXES)
+            or last.startswith(STEERING_PREFIXES))
+
+
+def applies(key: str) -> bool:
+    """May a value for this key that arrived in a pull be written here?
+    What travels (``syncable``) and does not steer (``steers``)."""
+    return syncable(key) and not steers(key)
+
+
 def merge_settings(local: dict[str, object], remote: dict[str, object]) -> dict[str, object]:
     """The override set this PC should hold after a pull: its own
-    machine-bound keys, and the other PC's syncable ones IN PLACE of its
-    own (last writer wins on the whole blob, so a key the other PC reset
-    to its default disappears here too)."""
-    kept = {k: v for k, v in local.items() if not syncable(k)}
-    kept.update({k: v for k, v in remote.items() if syncable(k)})
+    machine-bound keys and its own value for every key that steers (what
+    arrived for one is ignored, audit 2026-12-05), and the other PC's
+    applicable ones IN PLACE of its own (last writer wins on the whole
+    blob, so a key the other PC reset to its default disappears here
+    too)."""
+    kept = {k: v for k, v in local.items() if not applies(k)}
+    kept.update({k: v for k, v in remote.items() if applies(k)})
     return kept
 
 
@@ -386,7 +487,10 @@ def _parse_iso(text: str | None) -> datetime | None:
 def remote_line(row: dict, device_name: str) -> str:
     """One row of another PC as a transcripts.log line history.py reads:
     ``<local stamp> | REMOTE | <kind> | <device> | <engine> | <seconds>s | <text>``,
-    the text's newlines kept (a continuation line is the format's own).
+    the text's newlines kept, on ONE line (history.one_line escapes and marks
+    it; 2026-12-05 audit I1 — a raw line break let a text start a record of
+    its own on the Said page). The other fields are one-line words: no pipe,
+    no line break, no control or invisible mark (_field).
     A learned row's text is written ``<raw> || <text>`` — what was shown
     and what it was fixed to, the CORRECTED line's shape — so the pair
     reaches the Corrections page's Lately list on this PC too. A phone's
@@ -395,9 +499,9 @@ def remote_line(row: dict, device_name: str) -> str:
     when = _parse_iso(row.get("ts")) or datetime.now(timezone.utc)
     local = when.astimezone()
     stamp = local.strftime("%Y-%m-%d %H:%M:%S") + f",{local.microsecond // 1000:03d}"
-    kind = str(row.get("kind") or "dictation")
-    device = re.sub(r"\s*\|\s*", " ", str(device_name or "another PC")).strip()[:40]
-    engine = re.sub(r"\s*\|\s*", " ", str(row.get("engine") or "")).strip()
+    kind = _field(row.get("kind") or "dictation")
+    device = _field(device_name or "another PC")[:40]
+    engine = _field(row.get("engine") or "")
     if row.get("source") == CLOUD_SOURCE:
         engine = CLOUD_ENGINE + engine
     seconds = row.get("seconds")
@@ -405,7 +509,19 @@ def remote_line(row: dict, device_name: str) -> str:
     text = str(row.get("text") or "")
     if kind == "learned" and row.get("raw") and " || " not in text:
         text = f"{row['raw']} || {text}"
-    return f"{stamp} | REMOTE | {kind} | {device} | {engine} | {secs} | {text}"
+    import history
+    return history.one_line(stamp, f"REMOTE | {kind} | {device} | {engine} | {secs} | {text}")
+
+
+def _field(value) -> str:
+    """A middle field of a REMOTE line: the device's name and the engine are
+    plain text on the server (devices.name, history.engine), so a pipe, a
+    line break, a control or an invisible mark in them must not move a
+    field or start a line. Each is a space; runs of space are one."""
+    import unicodedata
+    text = "".join(" " if c == "|" or unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp")
+                   else c for c in str(value))
+    return re.sub(r"\s+", " ", text).strip()
 
 
 # ---------------------------------------------------------------- cursors

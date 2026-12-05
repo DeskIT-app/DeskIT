@@ -3306,6 +3306,9 @@ class App:
                 # move, so it answers within the poll's patience.
                 do = str(args.get("do", "")).strip().lower()
                 ident = str(args.get("id", "") or "")
+                if ident and not reading_mod.valid_id(ident):
+                    # it names a file under corpus\read (audit W5)
+                    return {"ok": False, "error": "that is not a sentence id"}
                 if do == "arm":
                     return {"ok": True, "read": self.reading.arm(
                         ident, str(args.get("text", "") or ""),
@@ -6528,6 +6531,15 @@ class App:
                     "Select the part you want and press the key again.",
                     len(text), what, tcfg.max_chars)
                 return
+            if translate_mod.language(tcfg.target) is None:
+                # the setting goes into the model's prompt word for word,
+                # so only a name on translate.LANGUAGES may (audit L2)
+                self._cue_once("error", "translate-target")
+                self._say(translate_mod.TARGET_WORDS)
+                log.warning("translate.target names no language on the "
+                            "list (%d chars) — nothing was sent",
+                            len(tcfg.target))
+                return
             if not translate_mod.needs_translation(text, tcfg.target):
                 self._cue_once("noop", "translate-not-hebrew")
                 self._say(f"no Hebrew in {what} — already {tcfg.target}")
@@ -7901,7 +7913,12 @@ def setup_logging() -> None:
     file_handler = logging.handlers.RotatingFileHandler(
         paths.TRANSCRIPTS_LOG, maxBytes=1_000_000,
         backupCount=transcript_backups(), encoding="utf-8")
-    file_handler.setFormatter(logging.Formatter("%(asctime)s | %(message)s"))
+    # One event, one physical line: a message with a line break in it - a
+    # model's answer, a translation - is written escaped and marked, so no
+    # text can start a record of its own on the Said page (history.one_line,
+    # 2026-12-05 audit I1). Every other line is what it always was.
+    import history as history_mod
+    file_handler.setFormatter(history_mod.LineFormatter())
     transcript_log.addHandler(file_handler)
     transcript_log.propagate = False  # transcripts.log only
 

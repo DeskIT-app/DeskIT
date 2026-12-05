@@ -1318,6 +1318,18 @@ class Door:
         self._thread.join(timeout=2)
 
 
+def bind_alone(sock) -> None:
+    """Make a listening socket this process's alone, before its bind:
+    SO_EXCLUSIVEADDRUSE (as server._Server explains), so nobody — another
+    Windows account included — can bind beside it and read what comes in.
+    For a listener that is not this module's own (sb.py's one-shot
+    sign-in callback), so that `socket` stays imported here and nowhere
+    else. A plain bind on a platform without the option."""
+    flag = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+    if flag is not None:
+        sock.setsockopt(socket.SOL_SOCKET, flag, 1)
+
+
 def serve_tls(host: str, port: int, *, chain, passphrase: str, anchors: dict, handler) -> Door:
     """Open the door: ``chain`` is the PEM file holding the certificate and
     its encrypted key, ``passphrase`` the NAME it is opened by, ``anchors``
