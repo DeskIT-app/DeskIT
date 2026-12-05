@@ -24,11 +24,24 @@ import kotlin.concurrent.thread
  * nothing: the box has Copy and Close, and the selection is untouched
  * whatever happens here — the PC is asked, its answer is shown, that is
  * the whole transaction.
+ *
+ * **Nothing leaves before a tap on Look up** (security audit 2026-12-05,
+ * M3). The door has to be exported for the selection menu to reach it,
+ * and that also lets ANY app on the phone start it, with no permission,
+ * with any text it likes; when it asked the PC on its own, an app could
+ * start it in a loop and spend the person's lookups at their provider, or
+ * hand their PC text of its choosing. So the box opens showing what was
+ * selected, and the PC is asked only when the person taps Look up on it —
+ * a tap that does not count while another app's window is drawn over the
+ * box ([View.setFilterTouchesWhenObscured]). Then the same button is Copy.
  */
 class LookupActivity : Activity() {
 
     private lateinit var answer: TextView
+    private lateinit var go: TextView
     private var got: String? = null
+    /** The person tapped Look up: the one thing that sends the selection. */
+    private var asked = false
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
@@ -48,7 +61,7 @@ class LookupActivity : Activity() {
             textDirection = View.TEXT_DIRECTION_ANY_RTL
         })
         col.addView(Skin.rule(this))
-        answer = Skin.text(this, getString(R.string.looking_up), 18f, Skin.FG).apply {
+        answer = Skin.text(this, getString(R.string.lookup_hint), 18f, Skin.DIM).apply {
             setLineSpacing(0f, 1.25f)
             textDirection = View.TEXT_DIRECTION_ANY_RTL
             // A paragraph scrolls inside the box; the box never grows past
@@ -63,7 +76,11 @@ class LookupActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 .apply { marginEnd = Skin.dp(this@LookupActivity, 10) }
         })
-        row.addView(Skin.button(this, getString(R.string.copy), primary = true) {
+        go = Skin.button(this, getString(R.string.look_up), primary = true) {
+            if (!asked) {
+                ask(selected)
+                return@button
+            }
             val text = got ?: return@button
             (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager)
                 .setPrimaryClip(ClipData.newPlainText(Traces.CLIP, text))
@@ -71,7 +88,10 @@ class LookupActivity : Activity() {
             finish()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
+            // a tap through another app's window drawn over the box is not the person's
+            filterTouchesWhenObscured = true
+        }
+        row.addView(go)
         col.addView(row)
 
         setContentView(col, ViewGroup.LayoutParams(
@@ -81,8 +101,18 @@ class LookupActivity : Activity() {
         window.setGravity(Gravity.BOTTOM)
         window.setBackgroundDrawableResource(android.R.color.transparent)
 
+        // What needs no PC is said at once; the PC itself is asked only on the tap.
         if (selected.isEmpty()) { say(getString(R.string.nothing_selected), Skin.DIM); return }
         if (!Link.ready(this)) { say(getString(Link.step(this)), Skin.RED); return }
+    }
+
+    /** Look up, tapped: the selection goes to the PC, once, and the button is Copy. */
+    private fun ask(selected: String) {
+        if (selected.isEmpty()) { say(getString(R.string.nothing_selected), Skin.DIM); return }
+        if (!Link.ready(this)) { say(getString(Link.step(this)), Skin.RED); return }
+        asked = true
+        go.text = getString(R.string.copy)
+        say(getString(R.string.looking_up), Skin.FG)
         thread {
             val r = Link.ask(this) { Transcriber.lookup(it, selected) }
             runOnUiThread {

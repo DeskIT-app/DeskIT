@@ -46,8 +46,15 @@ object Backup {
     /**
      * The version of the words the yes is given to: the one-time screen's sentence
      * and its price, and Settings' line. A change of words is a new version.
+     *
+     * 2026-12-05 (security audit, P4): the words gained Gemini's free-tier terms
+     * (`backup_gemini_terms`): Google may use the recording to improve its products and
+     * people may review it. A yes to the 2026-11-11 words was given without them, and
+     * with only a Gemini key (or once a Groq key goes) that yes was sending the voice
+     * there, so it is asked again ([askAgain]): until a Done to these words the backup
+     * waits, as with the switch off, and Home shows the one-time screen again.
      */
-    const val WORDS_VERSION = "phone-cloud-audio-en-2026-11-11"
+    const val WORDS_VERSION = "phone-cloud-audio-en-2026-12-05"
 
     private fun sp(c: Context) = c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -59,6 +66,13 @@ object Backup {
 
     /** The one-time screen has had its Done. */
     fun asked(c: Context): Boolean = sp(c).getBoolean(ASKED, false)
+
+    /**
+     * The one-time screen comes again: it was answered with the switch on, and the words
+     * have changed since (a yes to an older [WORDS_VERSION]). A switch left off is never
+     * asked again: off takes the yes away, and there is nothing to renew.
+     */
+    fun askAgain(c: Context): Boolean = asked(c) && switchOn(c) && !consented(c)
 
     /** The backup may run: the switch on and the yes given. */
     fun active(c: Context): Boolean = switchOn(c) && consented(c)

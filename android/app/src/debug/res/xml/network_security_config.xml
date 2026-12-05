@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: this file replaces src/main's of the same name in a
+     debug APK, and a release APK never contains it. HTTPS everywhere, with
+     one exception: 10.0.2.2 is the Android emulator's name for the machine
+     it runs on, and the fakes the flows in dev/android start there (the
+     account, the cloud, the PC's old door) have no certificate. On a real
+     network 10.0.2.2 is an ordinary private address that anybody's PC can
+     hold, which is why the release build has no exception at all (security
+     audit 2026-12-05, M1; tests.py holds both files). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>
+</network-security-config>

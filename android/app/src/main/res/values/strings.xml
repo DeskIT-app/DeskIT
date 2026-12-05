@@ -210,6 +210,9 @@
     <string name="backup_no_key">No key yet. Until you add one, it waits for your PC.</string>
     <string name="backup_once_line">If your PC can\'t be reached, your recording goes to %1$s with your own key. You can turn this off here or in Settings.</string>
     <string name="backup_price">%1$s hears the recording, and its words are less accurate than your PC\'s.</string>
+    <!-- Gemini's free tier, in the words the desk's consent card quotes (consent_card._GEMINI):
+         part of the yes since phone-cloud-audio-en-2026-12-05 (security audit 2026-12-05, P4). -->
+    <string name="backup_gemini_terms">With Gemini (used only when there\'s no Groq key), Google\'s free tier may use the recording to improve Google\'s products, and people at Google may review it.</string>
     <string name="backup_no_key_yet">Your account has no cloud key yet, so nothing is sent.</string>
     <string name="keys_title">Your cloud keys</string>
     <string name="keys_line">Kept in your account, locked. Your PCs use the same keys.</string>
@@ -317,7 +320,10 @@
     <string name="step_approve">Approve this phone</string>
     <string name="step_changed">Your account\'s lock changed</string>
 
-    <!-- The lookup box. -->
+    <!-- The lookup box. Nothing goes to the PC before Look up is tapped
+         (LookupActivity: any app can open the box, only the person sends). -->
+    <string name="look_up">Look up</string>
+    <string name="lookup_hint">Tap Look up to ask your PC.</string>
     <string name="looking_up">Looking up…</string>
     <string name="nothing_selected">Nothing selected.</string>
     <string name="copy">Copy</string>

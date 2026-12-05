@@ -125,7 +125,9 @@ def main() -> None:
         drive.shell("am", "start", "-W", "-n", f"{drive.PKG}/.LookupActivity",
                     "-a", "android.intent.action.PROCESS_TEXT", "-t", "text/plain",
                     "--es", "android.intent.extra.PROCESS_TEXT", "fragile")
+        drive.tap("^Look up$", 15)               # nothing is sent before this tap
         drive.wait("Copy", 15)
+        drive.gone("Looking up", 15)
         time.sleep(1.2)
         print(drive.shot("app_lookup"))
     finally:
