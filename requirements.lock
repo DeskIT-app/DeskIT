@@ -22,6 +22,14 @@
 # where pip finds it (a relative path in a requirements file is read
 # from the file's own folder).
 #
+# ...and certifi is raised by hand (2026-12-05, security audit D2):
+# every release before 2026.10.18 trusts emSign ECC Root CA - G3, whose
+# intermediates' keys are compromised (PYSEC-2026-4320), and net.py
+# loads certifi's bundle for EVERY connection out. The pin is the newest
+# release at least 7 days old that day; both hashes are the wheel's and
+# the sdist's from PyPI's JSON API, each checked against the file's own
+# SHA-256. test_certifi_trusts_no_compromised_emsign_root holds the floor.
+#
 --find-links packaging/wheels
 
 anyio==4.14.2 \
@@ -33,9 +41,9 @@ anyio==4.14.2 \
 bottle==0.13.4 \
     --hash=sha256:045684fbd2764eac9cdeb824861d1551d113e8b683d8d26e296898d3dd99a12e
     # via pywebview
-certifi==2026.7.22 \
-    --hash=sha256:62f22742b58a1a33014a2b6b706588a8d7e2a88ae7bd1a6ebe8c992928483775 \
-    --hash=sha256:741e2c3b351ddf169a738da9f2c048608ff7f2c5cc02f1ebc6b118bb090d5d55
+certifi==2026.11.20 \
+    --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f \
+    --hash=sha256:af1cb240a8133f105aa52684a3a3258339d7f2fd0bd4e2812698ff5cf5588c4e
     # via
     #   -c constraints.txt
     #   httpcore

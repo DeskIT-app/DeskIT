@@ -42373,6 +42373,48 @@ def test_every_connection_out_trusts_windows_and_certifi():
     assert net_mod.client_context() is ctx
 
 
+#: The first certifi without emSign ECC Root CA - G3 is 2026.10.18;
+#: 2026.10.19 put back the emSign roots that are not affected.
+CERTIFI_FLOOR = (2026, 10, 19)
+
+
+def test_certifi_trusts_no_compromised_emsign_root():
+    """Security audit 2026-12-05, D2 (PYSEC-2026-4320): every certifi
+    before 2026.10.18 trusts emSign ECC Root CA - G3, eight of whose
+    intermediates have compromised keys, and client_context() loads
+    certifi's bundle for every connection out — so anyone holding one of
+    those keys and on the path could pass for Groq, Google or the
+    account's server. The lock pins a certifi at or above the floor, by
+    its two PyPI hashes; where the running Python was installed from the
+    lock (CI), the bundle itself has no such root and still has the one
+    github.com chains to. No network."""
+    import importlib.metadata
+
+    lock = (REPO / "requirements.lock").read_text("utf-8")
+    m = re.search(r"^certifi==(\d+)\.(\d+)\.(\d+) \\\n((?:    --hash=sha256:\w+(?: \\)?\n)+)",
+                  lock, re.M)
+    assert m, "certifi is not pinned the lock's way"
+    pinned = tuple(int(g) for g in m.group(1, 2, 3))
+    assert pinned >= CERTIFI_FLOOR, \
+        f"certifi {pinned} still trusts emSign ECC Root CA - G3 (PYSEC-2026-4320)"
+    assert len(re.findall(r"sha256:[0-9a-f]{64}\b", m.group(4))) == 2, "the wheel's and the sdist's hash"
+    version = ".".join(str(n) for n in pinned)
+    try:
+        here = importlib.metadata.version("certifi")
+    except importlib.metadata.PackageNotFoundError:
+        here = None
+    if here != version:
+        print(f"        (this Python's certifi is {here}, the lock's {version}: "
+              f"the bundle is read where the lock is installed)")
+        return
+    import certifi
+
+    bundle = Path(certifi.where()).read_text("ascii")
+    assert "emSign ECC Root CA - G3" not in bundle, "the bundle trusts the compromised root"
+    assert "Sectigo Public Server Authentication Root E46" in bundle, \
+        "the bundle lost the root github.com chains to"
+
+
 def test_net_refuses_unlisted_host():
     """A request to a host outside ALLOWED_HOSTS raises EgressRefused
     before any socket is opened — the fake transport counts zero
