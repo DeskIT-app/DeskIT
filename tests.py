@@ -13779,18 +13779,18 @@ def test_a_model_reply_brings_no_line_break_or_hidden_mark_to_the_paste() -> Non
         "run the tests now and tell me."
     assert f("git status and push", "git status\r\n&& push\n") == "git status && push"
     assert f("a b", "a\tb") == "a b" and f("a b", "a\x1b[2Jb") == "a [2Jb"
-    assert f("hello world", "‏hello‮ world⁦​") == "hello world"
-    assert f("one two", "one two\x85") == "one two"
+    assert f("hello world", "\u200fhello\u202e world\u2066\u200b") == "hello world"
+    assert f("one two", "one\u2028two\x85") == "one two"
     assert f("first\nsecond", "first.\n\nsecond.") == "first.\nsecond.", \
         "the text's own line break stays, and only as many as it had"
-    assert f("‏שלום", "‏שלום.") == "‏שלום.", "a mark the text had stays"
+    assert f("\u200fשלום", "\u200fשלום.") == "\u200fשלום.", "a mark the text had stays"
     assert f("", "") == "" and f("x", "x") == "x"
 
     # The punctuation pass (is_safe compares letters only).
     p = _punctuator(_FakePunctuateBackend("groq", "git status;\nand then push it.\r\n"))
     assert p.punctuate("git status and then push it") == \
         ("git status; and then push it.", "groq")
-    p = _punctuator(_FakePunctuateBackend("groq", "שורה ראשונה.\n\nשורה‮ שנייה."))
+    p = _punctuator(_FakePunctuateBackend("groq", "שורה ראשונה.\n\nשורה\u202e שנייה."))
     assert p.punctuate("שורה ראשונה\nשורה שנייה")[0] == "שורה ראשונה.\nשורה שנייה."
 
     # The repair pass (_is_safe and _keep_what_was_said compare words).
@@ -13800,13 +13800,13 @@ def test_a_model_reply_brings_no_line_break_or_hidden_mark_to_the_paste() -> Non
     said = "תריץ את הבדיקות ותגיד לי מה נכשל"
     pol = polish_mod.Polisher(cfg, _tmp_vocab())
     pol._backends = lambda *_a: iter([_FakePunctuateBackend(
-        "ollama", "תריץ את הבדיקות\nותגיד לי‏ מה נכשל.\n")])
+        "ollama", "תריץ את הבדיקות\nותגיד לי\u200f מה נכשל.\n")])
     assert pol.polish(said) == ("תריץ את הבדיקות ותגיד לי מה נכשל.", "ollama")
 
     # The translation (new words, never a new line break or mark).
     tr = translate_mod.Translator(cfg)
     tr._ranked = lambda: ["ollama"]
-    tr._local_backend = lambda: _FakePunctuateBackend("ollama", "do git status\n&& push⁦")
+    tr._local_backend = lambda: _FakePunctuateBackend("ollama", "do git status\n&& push\u2066")
     assert tr.translate("תעשה גיט סטטוס ופוש") == ("do git status && push", "ollama")
 
 
