@@ -12,10 +12,13 @@ on:
     paths: ["docs/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
+# Read-only by default; the right to publish (pages: write, id-token: write)
+# is the deploy job's alone, which runs no tool and checks nothing out. The
+# build runs Jekyll and its gems, and gets only what it reads: the tree, and
+# the Pages site's settings for configure-pages (GET .../pages is Pages
+# read). Audit 2026-12-05, C6.
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -24,8 +27,13 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
       - uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1
         with:
@@ -36,6 +44,10 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
