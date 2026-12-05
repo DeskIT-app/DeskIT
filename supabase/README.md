@@ -119,6 +119,14 @@ one Realtime topic per account that carries nothing but "go and pull".
   committed rows only, so uploads started together, a signed upload URL
   and a copy all got past it; a trigger fires for Storage's own role too.
   The numbers live in one function the policy and the trigger share.
+- `migrations/0014_the_profile_guard_is_only_a_trigger.sql` — a signed-in
+  caller can no longer call `profiles_guard()`, the trigger that keeps a
+  profile's `user_id`, `created_at` and `is_anonymous` honest, as if it
+  were an RPC (it only ever failed there). Postgres asks for the right to
+  run a trigger's function when the trigger is made, not when it fires,
+  so the guard works exactly as before on every update; measured live,
+  before and after, in a transaction that was rolled back. The project's
+  security advisor stopped listing it.
 
 ## How to read it in ten minutes
 
