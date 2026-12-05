@@ -3918,6 +3918,104 @@ def test_a_softly_said_ending_stays_however_loud_the_rest_was():
                               [(-0.2, len(said)), (-0.75, 2)]) == 2
 
 
+def _measured_ending(start_s: float, profile, quiet_chunks: int,
+                     speech: float = 0.06):
+    """10 ms peaks: speech up to `start_s`, then a measured `profile` (the
+    real recording's own peaks, numbers only), then `quiet_chunks` of the
+    near-digital quiet those recordings ended in."""
+    return ([speech] * int(round(start_s / 0.01)) + list(profile)
+            + [0.0002] * quiet_chunks)
+
+
+def test_an_ending_crammed_onto_the_last_word_is_dropped_too():
+    """2026-12-03, the installed 1.0.10, two pastes in one evening, neither
+    said and neither heard by the second reading's three witnesses. Both
+    were stamped over the FADING END of the last real word, not over the
+    quiet after it, so the quiet test called them said:
+    "... מהבור תודה רבה." (squeezed and anomalous, 24.92-25.04 s over peaks
+    0.044 -> 0.011, the sound gone by 25.09), and "... שבת בערב נכון." (one
+    0.10 s word at p 0.46 on the end of "בערב", which faster-whisper's own
+    score calls normal). And S4 of the 1.0.10 hunt, "... 1.0.10 1.5 מיליארד
+    שקל נתניהו": the squeezed run over the quiet was dropped, but the run
+    stopped at ".5", which the aligner gave 0.24 s over 0.0005 audio at
+    p 0.22, so "1.5" stayed. The times and peaks below are the recordings'
+    own."""
+    from transcribers import local_whisper as lw
+
+    # 1: crammed onto the end of "מהבור" (its peaks from 24.70 s)
+    peaks = _measured_ending(24.70, [
+        0.0014, 0.002, 0.0105, 0.0197, 0.0628, 0.0778, 0.0876, 0.088, 0.084,
+        0.0596, 0.0692, 0.0631, 0.0583, 0.0641, 0.0631, 0.05, 0.0437, 0.0389,
+        0.0359, 0.0316, 0.0337, 0.0389, 0.0438, 0.043, 0.0422, 0.0384, 0.0326,
+        0.0243, 0.0214, 0.0168, 0.0142, 0.0108, 0.0082, 0.0069, 0.0055, 0.006,
+        0.0042, 0.0037, 0.0033, 0.0013, 0.0006], 57)
+    said = [("להוציא", 23.52, 23.84, 0.983), ("את", 23.84, 24.14, 0.979),
+            ("עצמו", 24.14, 24.46, 0.946), ("מהבור", 24.46, 24.92, 0.999)]
+    ending = [("תודה", 24.92, 24.94, 0.518), ("רבה.", 24.94, 25.04, 0.945)]
+    assert len(peaks) == 2568
+    assert lw.invented_ending(said + ending, peaks) == 2
+    # the same run on the rolling tail's own clock (the tail began 21.12 s
+    # in): 3.92 - 3.82 is 0.1000...1 in floats, 25.04 - 24.94 0.0999...;
+    # both are 0.10 on the aligner's grid, and the verdict is the same
+    tail = [(w, round(s - 21.12, 2), round(e - 21.12, 2), p)
+            for w, s, e, p in said + ending]
+    assert lw.invented_ending(tail, peaks[2112:]) == 2
+    # said: the same words with speech going on after them stay (a squeezed
+    # word inside running speech is the aligner's, not an invention)
+    going_on = peaks[:2504] + [0.05] * 60 + [0.0002] * 57
+    assert lw.invented_ending(said + ending, going_on) == 0
+    # ...and so do they when the clip stops with the sound: nothing says
+    # the sound ended there (AFTER_QUIET_S of quiet is asked for)
+    assert lw.invented_ending(said + ending, peaks[:2510]) == 0
+
+    # 2: one word, 0.10 s at p 0.46, on the end of "בערב" (peaks from 36.30)
+    peaks = _measured_ending(36.30, [
+        0.0412, 0.042, 0.035, 0.0281, 0.0333, 0.0343, 0.031, 0.0266, 0.0167,
+        0.0222, 0.0182, 0.0165, 0.0154, 0.0083, 0.0036, 0.013, 0.0258, 0.0104,
+        0.0036, 0.0074, 0.0242, 0.0162, 0.0094, 0.0087, 0.0076, 0.0036,
+        0.0041, 0.0021, 0.0012, 0.0009, 0.0008, 0.0009, 0.0012, 0.0011, 0.001,
+        0.0013, 0.0011, 0.0006, 0.0006], 37)
+    said = [("אולי", 34.6, 35.86, 0.859), ("שבת", 35.86, 36.14, 0.997),
+            ("בערב", 36.14, 36.48, 1.0)]
+    assert lw.word_anomaly(36.48, 36.58, 0.461) < 1, "faster-whisper: normal"
+    assert lw.invented_ending(said + [("נכון.", 36.48, 36.58, 0.461)],
+                              peaks) == 1
+    # the decoder sure of it: kept, wherever it sits
+    assert lw.invented_ending(said + [("נכון.", 36.48, 36.58, 0.9)],
+                              peaks) == 0
+    # longer than SQUEEZED_S: kept
+    assert lw.invented_ending(said + [("נכון.", 36.46, 36.58, 0.461)],
+                              peaks) == 0
+    # the same unsure word with speech after it: kept
+    going_on = peaks[:3658] + [0.03] * 40 + [0.0002] * 37
+    assert lw.invented_ending(said + [("נכון.", 36.48, 36.58, 0.461)],
+                              going_on) == 0
+    # never the whole dictation
+    assert lw.invented_ending([("נכון.", 36.48, 36.58, 0.461)], peaks) == 0
+
+    # 3 (S4): the walk back over what the decoder doubts, over the quiet
+    peaks = _measured_ending(4.60, [
+        0.0045, 0.0034, 0.0034, 0.0025, 0.0015, 0.0011, 0.0019, 0.0037,
+        0.0037, 0.0044, 0.0037, 0.0049, 0.0043, 0.0051, 0.0047, 0.0028,
+        0.0015, 0.0005, 0.0005, 0.0014, 0.0074, 0.0068, 0.004, 0.0041, 0.0019,
+        0.0018, 0.001], 27, speech=0.03)
+    said = [("בתוך", 3.01, 3.27, 0.999), ("1", 3.27, 3.57, 0.994),
+            (".0", 3.57, 4.09, 0.998), (".10", 4.09, 4.81, 0.995)]
+    squeezed = [("מיליארד", 5.11, 5.11, 0.732), ("שקל", 5.11, 5.11, 0.456),
+                ("נתניהו", 5.11, 5.11, 0.452), ("", 5.11, 5.11, 0.086)]
+    before = [("1", 4.87, 4.87, 0.001), (".5", 4.87, 5.11, 0.224)]
+    assert lw.invented_ending(said + before + squeezed, peaks) == 6
+    # a word the decoder is sure of ends the walk...
+    sure = [("1", 4.87, 4.87, 0.001), (".5", 4.87, 5.11, 0.9)]
+    assert lw.invented_ending(said + sure + squeezed, peaks) == 4
+    # ...and so does one said over sound
+    loud = peaks[:487] + [0.02] * 24 + peaks[511:]
+    assert lw.invented_ending(said + before + squeezed, loud) == 4
+    # the walk never empties the dictation
+    assert lw.invented_ending([("1", 4.87, 4.87, 0.3), (".5", 4.87, 5.11, 0.2)]
+                              + squeezed, peaks) == 5
+
+
 def test_a_cut_the_whole_text_checks_would_eat_is_not_made():
     """A said "תודה רבה" with one invented word after it must not paste
     NOTHING: without the word, the text is a stock phrase for silence,

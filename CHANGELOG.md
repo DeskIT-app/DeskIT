@@ -12,6 +12,10 @@ owner speaking ("on my first update", "I asked"), never "the owner" or
 "his" (his word, 2026-09-21, on reading 1.0.2's notes on GitHub).
 `test_the_release_notes_are_english_only` holds both rules.
 
+## 1.0.11
+
+DeskIT no longer ends a dictation with words I never said. Since 1.0.9 it leaves out a "thank you very much" the speech model writes over the silence after I stop talking, but the model does not always put such words on the silence: twice in one evening it put them on the last fading moment of my own last word, once a "thank you very much" and once a "right", and DeskIT kept both. Another time it took away an invented "billion shekels" and left the "1.5" in front of it. Now words the model squeezed onto the very end of the sound, with no sound of their own, go too, and so does a word before them that the model was unsure of and that sits on silence. Words I really say stay: in every recording I could check, mine and public ones, it took none of them. As before, every word left out is written to the transcripts.log file in DeskIT's data folder.
+
 ## 1.0.10
 
 DeskIT can look for updates again. At the end of November GitHub changed its certificate to one whose root many Windows PCs, mine included, only fetch when Windows' own programs ask for it, so DeskIT could not check it, and every look for a newer version failed in silence: Settings kept saying "Not looked yet" and Check now seemed to do nothing. DeskIT now carries the standard list of trusted roots beside the one Windows keeps, so the look works on every PC. And if a look ever fails again, for any reason, the Updates card in Settings says so in plain words, with a button to the website where the newest version is always one download away. The same list now checks every connection DeskIT makes, and when a certificate cannot be checked DeskIT says that, instead of waiting for a connection I already have: the first sign-in says it on the account page, and the background download tries again a few times and then stops. An update that does not install now says why, too.

@@ -27,8 +27,10 @@ Notes that cost real time to discover, keep them:
   silence and clicks and the output is empty.
 - ...and speech FOLLOWED by quiet does: the decoder closes it the way a
   subtitle file closes, "תודה רבה." (2026-11-29, a fresh install). Those
-  words come squeezed into a few ms over the quiet, and invented_ending
-  leaves them out of the text on that evidence, never on the words.
+  words come squeezed into a few ms over the quiet, or onto the fading end
+  of the last real word (2026-12-03, two in one evening), and
+  invented_ending leaves them out of the text on that evidence, never on
+  the words.
 - The first construction used to download ~1.6 GB into the Hugging Face
   cache, so the app builds this lazily, only when it is actually needed.
   Since 2026-09-17 that is true of the checkout only (D4): an installed
@@ -537,6 +539,53 @@ def _decoder_tally() -> dict:
 # left in rather than risk a said one.
 # [local] drop_invented_ending; the sidecar's `words` keep them (the decoder's
 # own output is never filtered), only the text loses them.
+#
+# What it missed, 2026-12-02/03, three pastes on his installed copy (1.0.8
+# and 1.0.10, the public model), each never said and heard by none of the
+# second reading's three witnesses:
+#   - "... מהבור תודה רבה." (25.7 s, latched, a rolling tail decoded alone
+#     as a 4.55 s clip). The run was squeezed and anomalous — but it was
+#     stamped at 24.92-25.04 s, over the FADING END of "מהבור" (10 ms peaks
+#     0.044 -> 0.011; the sound is gone by 25.09 and the last 0.57 s is
+#     digital zero), so the quiet test called it said. The real word's own
+#     aligned end was 24.91-24.92 in every other decode of it.
+#   - "... שבת בערב נכון." (37.1 s, a 15.2 s tail): one word, 0.10 s at p
+#     0.46, the same way on the end of "בערב". Neither shape saw it: a lone
+#     0.10 s word scores 0.49 by faster-whisper's test, and the sidecar keeps
+#     no segment scores.
+#   - "... 1.0.10 1.5 מיליארד שקל נתניהו" (5.1 s, latched, after a loop
+#     retry; S4 of the 1.0.10 hunt): the run over the quiet was found and
+#     dropped, but it stops at the first word the aligner did not squeeze —
+#     ".5" got 0.24 s, over 0.0005 audio at p 0.22 — so "1.5" stayed.
+# Also, a word of exactly 0.10 s was squeezed or not by float noise
+# (25.04 - 24.94 < 0.1, 36.58 - 36.48 > 0.1): durations are on the 10 ms
+# grid now, and 0.10 is squeezed.
+# So, three additions, each needing what the shapes above need besides:
+#   - CRAMMED ONTO THE END OF THE SOUND passes for quiet: a squeezed run (or
+#     the lone word below) whose sound is gone within DECAY_S of its end,
+#     with at least AFTER_QUIET_S of the clip after it. A real squeezed word
+#     in running speech has speech after it; this asks for none.
+#   - THE LONE CRAMMED WORD: the last word alone, at most SQUEEZED_S long
+#     and under LOW_P, over quiet or crammed onto the end of the sound.
+#   - THE WALK BACK: once an ending is found, the words before it that the
+#     decoder doubts (under LOW_P) AND that sit over quiet go with it.
+# Measured 2026-12-05 over every decode with its audio still on disk: the
+# 2026-11-29 card's stored GPU decodes (1,656 of the 2,318: 50 of his 64
+# recordings are still in the Dev's recent\, the 114 public clips), and the
+# 83 live sidecars of both copies with witnesses. Not one real word taken;
+# beside the three cases, one more ending dropped (a doubled "תודה רבה" of
+# night16's). Of 1,578 real LAST words there, none was under p 0.5; of
+# 35,308 real words before the last, 83 were 0.10 s or less AND under 0.5.
+
+#: Seconds after the end of a squeezed run the sound may still be fading
+#: (the first clip: 0.05 s over the bar after the run, then zero).
+DECAY_S = 0.15
+#: ...and the clip must go on at least this long after the run, so that
+#: "the sound ends there" is something the audio says.
+AFTER_QUIET_S = 0.2
+#: A word the decoder gives less than this is one it doubts. Real LAST
+#: words measured 2026-12-05: none under it in 1,578.
+LOW_P = 0.5
 
 #: A word the aligner gave less time than this was squeezed. faster-whisper's
 #: word_anomaly_score starts counting under 0.133 s and reaches half a point
@@ -590,6 +639,13 @@ def _mark(word) -> bool:
     return bool(text) and all(ch in _PUNCTUATION for ch in text)
 
 
+def _length(word) -> float:
+    """How long the aligner gave a word, on the 10 ms grid its times are
+    on: 25.04 - 24.94 and 36.58 - 36.48 are both 0.10, which float
+    subtraction makes 0.0999... and 0.1000...1."""
+    return round(float(word[2]) - float(word[1]), 2)
+
+
 def _squeezed_run(words) -> int:
     """Shape 1: the trailing run every word of which the aligner squeezed,
     when faster-whisper's own test calls the run anomalous -> its length
@@ -602,9 +658,10 @@ def _squeezed_run(words) -> int:
             continue
         try:
             start, end, p = float(word[1]), float(word[2]), float(word[3])
+            length = _length(word)
         except (TypeError, ValueError, IndexError):
             return 0
-        if end - start >= SQUEEZED_S:
+        if length > SQUEEZED_S:
             break
         run += 1
         counted.append((start, end, p))
@@ -613,6 +670,48 @@ def _squeezed_run(words) -> int:
     ordered = counted[::-1][:8]          # faster-whisper scores the first 8
     score = sum(word_anomaly(*w) for w in ordered)
     return run if score >= 3 or score + 0.01 >= len(ordered) else 0
+
+
+def _lone_word(words) -> int:
+    """The last word alone (lone marks after it included), squeezed and
+    doubted — at most SQUEEZED_S long and under LOW_P -> its count, 0 when
+    it is not. faster-whisper's score calls such a word normal (0.49 at
+    0.10 s); it is asked for more of the audio instead (invented_ending)."""
+    run = 0
+    for word in reversed(words):
+        if _mark(word):
+            run += 1
+            continue
+        try:
+            if _length(word) <= SQUEEZED_S and float(word[3]) < LOW_P:
+                return run + 1
+        except (TypeError, ValueError, IndexError):
+            pass
+        return 0
+    return 0
+
+
+def _ends_the_sound(peaks, stop: float, bar: float) -> bool:
+    """Whether the sound is gone by DECAY_S after `stop` (seconds) and the
+    clip goes on, quiet, for at least AFTER_QUIET_S: a run over the last
+    of the sound, with no speech after it."""
+    after = peaks[max(0, int(math.ceil(stop / CHUNK_S - 1e-6))):]
+    if len(after) * CHUNK_S < AFTER_QUIET_S - 1e-9:
+        return False
+    loud = [i for i, peak in enumerate(after) if peak >= bar]
+    return not loud or loud[-1] * CHUNK_S <= DECAY_S + 1e-9
+
+
+def _quiet_under(peaks, begin: float, stop: float, bar: float):
+    """Whether the median 10 ms peak from `begin` to `stop` is under `bar`
+    -> True / False, None when the span is past the end of the audio."""
+    stop = max(stop, begin + CHUNK_S)
+    first = max(0, int(begin / CHUNK_S + 1e-6))
+    last = min(len(peaks), int(math.ceil(stop / CHUNK_S - 1e-6)))
+    under = sorted(peaks[first:last])
+    if not under:
+        return None
+    return under[len(under) // 2] < bar
 
 
 def _doubted_segment(words, segments) -> int:
@@ -640,18 +739,19 @@ def _doubted_segment(words, segments) -> int:
 def invented_ending(words, peaks, segments=None) -> int:
     """How many of the last `words` ((word, start, end, probability), times
     in seconds from the start of the audio) are an ending the decoder
-    invented over the quiet -> 0 when there is none. `peaks` is the audio
+    invented over the quiet, or onto the fading end of the last real word
+    -> 0 when there is none. `peaks` is the audio
     as chunk_peaks gives it, or a callable that returns that list: it is
     asked for only once the words themselves already look invented, so a
     dictation that ends in speech costs nothing. `segments`, when given,
     is (avg_logprob, word count) per segment of the decode, for the
     second shape. The block above says what each condition is for."""
     words = list(words or [])
-    run = max(_squeezed_run(words), _doubted_segment(words, segments))
+    squeezed, lone = _squeezed_run(words), _lone_word(words)
+    run = max(squeezed, lone, _doubted_segment(words, segments))
     if not run or run >= len(words):
         return 0
-    if not any(str(w[0]).strip() and not _mark(w)
-               for w in words[:len(words) - run]):
+    if not _real_before(words, run):
         return 0                         # nothing real would be left
     timed = [w for w in words[-run:] if not _mark(w)] or words[-run:]
     if callable(peaks):
@@ -664,14 +764,31 @@ def invented_ending(words, peaks, segments=None) -> int:
         stop = max(max(float(w[2]) for w in timed), begin + CHUNK_S)
     except (TypeError, ValueError, IndexError):
         return 0
-    first = max(0, int(begin / CHUNK_S + 1e-6))
-    last = min(len(peaks), int(math.ceil(stop / CHUNK_S - 1e-6)))
-    under = sorted(peaks[first:last])
-    if not under:
+    bar = quiet_bar(peaks)
+    quiet = _quiet_under(peaks, begin, stop, bar)
+    if quiet is None:
         return 0                         # stamped past the end of the audio
-    if under[len(under) // 2] >= quiet_bar(peaks):
+    if not quiet and not (run in (squeezed, lone)
+                          and _ends_the_sound(peaks, stop, bar)):
         return 0                         # said over sound: a real word
+    # the walk back: what the decoder doubts, over the quiet, before it
+    while run < len(words) and _real_before(words, run + 1):
+        word = words[-run - 1]
+        if not _mark(word):
+            try:
+                if float(word[3]) >= LOW_P or not _quiet_under(
+                        peaks, float(word[1]), float(word[2]), bar):
+                    break
+            except (TypeError, ValueError, IndexError):
+                break
+        run += 1
     return run
+
+
+def _real_before(words, run: int) -> bool:
+    """Whether a real word stays before the last `run` of `words`."""
+    return any(str(w[0]).strip() and not _mark(w)
+               for w in words[:len(words) - run])
 
 
 def quiet_bar(peaks) -> float:
