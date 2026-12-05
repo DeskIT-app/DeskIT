@@ -361,7 +361,13 @@ exactly what classic did.
    key only his Credential Manager holds (`DeskIT.dev/release-signing-key`,
    made once by `--new-key`, which also wrote `update_key.py`), uploads
    `latest.json.sig` beside it and reads both back; `--verify vX.Y.Z`
-   checks any release. A draft published unsigned is a release no
+   checks any release. Since 2026-12-05 (audit U1) it signs only what
+   release.yml built from main: before it reads the key it requires the
+   draft's installer and APK to be the SHA-256 the feed names, their
+   build attestations from release.yml at that tag, and the tag's commit
+   on origin/main, and prints them (`--check vX.Y.Z` is the same, signing
+   nothing). Losing or leaking either key, and where to keep them:
+   `dev\SIGNING_KEYS.md`. A draft published unsigned is a release no
    installed copy will install: Home tells every one of them to download
    it from the website. It refuses a published release and refuses
    under DESKIT_SUITE, and release.yml refuses to build a tag while

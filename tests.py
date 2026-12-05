@@ -50880,6 +50880,9 @@ def test_the_release_signer_is_the_owners_alone():
     src = tool.read_text("utf-8")
     assert src.index("_not_under_the_suite(\"--new-key\")") < src.index("_read_private()", src.index("def new_key"))
     assert "isDraft" in src and "already published" in src
+    body = src[src.index("\ndef sign("):src.index("\ndef ", src.index("\ndef sign(") + 1)]
+    assert body.index("isDraft") < body.index("_provenance(") < body.index("_read_private()"), \
+        "--sign reads the key before it has checked what it signs"
     yml = (REPO / ".github" / "workflows" / "release.yml").read_text("utf-8")
     gate = yml.index("python dev/sign_release.py --check-pinned")
     assert gate < yml.index("- name: Wheelhouse") < yml.index("- name: Installer"), \
@@ -50890,6 +50893,274 @@ def test_the_release_signer_is_the_owners_alone():
         "the release job must not sign: the key is not on GitHub"
     agents = (REPO / "AGENTS.md").read_text("utf-8")
     assert "dev\\sign_release.py --sign" in agents
+
+
+class _DraftWorld:
+    """A release as gh and git show it to dev\\sign_release.py, every byte
+    of it made up: the installer and the keyboard, the feed that names them,
+    GitHub's asset list with its digests, the tag on GitHub, origin/main and
+    the build attestations. A test changes one thing and sees the refusal."""
+
+    TAG = "v9.9.9"
+
+    def __init__(self):
+        import hashlib
+        self.sha = lambda b: hashlib.sha256(b).hexdigest()
+        v = self.TAG[1:]
+        self.exe, self.apk = f"DeskIT-Setup-{v}.exe", f"DeskIT-keyboard-{v}.apk"
+        self.files = {self.exe: b"made-up installer " * 400, self.apk: b"made-up keyboard " * 300}
+        base = f"https://github.com/DeskIT-app/DeskIT/releases/download/{self.TAG}/"
+        self.feed = {"version": v, "url": base + self.exe,
+                     "sha256": self.sha(self.files[self.exe]), "size": len(self.files[self.exe]),
+                     "min_config_version": 1,
+                     "notes_url": f"https://github.com/DeskIT-app/DeskIT/releases/tag/{self.TAG}",
+                     "published": "2026-12-05", "apk_url": base + self.apk,
+                     "apk_sha256": self.sha(self.files[self.apk]), "ime_version_code": 99999}
+        self.raw_feed = None          # bytes served instead of the feed
+        self.no_feed = False
+        self.served = {}              # name -> bytes a download gets instead
+        self.listed = {}              # name -> the digest GitHub reports instead
+        self.draft = True
+        self.origin = "https://github.com/DeskIT-app/DeskIT.git"
+        self.commit = "c" * 40
+        self.remote_tag = True
+        self.known = True             # git has the commit (main brought it)
+        self.on_main = 0              # merge-base --is-ancestor's exit code
+        self.attest = {}              # name -> "fail" | a change to the entry
+        self.calls = []
+
+    def _bodies(self) -> dict:
+        bodies = {self.exe: self.files[self.exe], self.apk: self.files[self.apk],
+                  "DeskIT-Setup.exe": self.files[self.exe],
+                  "DeskIT-keyboard.apk": self.files[self.apk],
+                  "latest.json.sig": b"made-up signature\n"}
+        if not self.no_feed:
+            bodies["latest.json"] = (self.raw_feed if self.raw_feed is not None
+                                     else json.dumps(self.feed, indent=2).encode("utf-8"))
+        return bodies
+
+    def gh(self, *args):
+        self.calls.append(args)
+        if args[:2] == ("release", "view"):
+            assets = [{"name": n, "size": len(b),
+                       "digest": self.listed.get(n, "sha256:" + self.sha(b))}
+                      for n, b in self._bodies().items()]
+            return json.dumps({"tagName": args[2], "isDraft": self.draft, "assets": assets})
+        if args[:2] == ("release", "download"):
+            name = args[args.index("--pattern") + 1]
+            folder = Path(args[args.index("--dir") + 1])
+            (folder / name).write_bytes(self.served.get(name, self._bodies()[name]))
+            return ""
+        if args[:2] == ("attestation", "verify"):
+            path = Path(args[2])
+            flag = lambda f: args[args.index(f) + 1]
+            assert flag("--signer-workflow") == "DeskIT-app/DeskIT/.github/workflows/release.yml"
+            assert flag("--source-ref") == f"refs/tags/{self.TAG}"
+            assert flag("--source-digest") == self.commit
+            assert "--deny-self-hosted-runners" in args and flag("--format") == "json"
+            change = self.attest.get(path.name)
+            if change == "fail":
+                raise _sign_release_refused()("gh attestation verify failed: no attestations found")
+            signer = (f"https://github.com/DeskIT-app/DeskIT/.github/workflows/release.yml"
+                      f"@refs/tags/{self.TAG}")
+            entry = {"verificationResult": {
+                "signature": {"certificate": {
+                    "buildSignerURI": signer, "runnerEnvironment": "github-hosted",
+                    "sourceRepositoryURI": "https://github.com/DeskIT-app/DeskIT",
+                    "sourceRepositoryRef": f"refs/tags/{self.TAG}",
+                    "sourceRepositoryDigest": self.commit,
+                    "runInvocationURI": "https://github.com/DeskIT-app/DeskIT/actions/runs/1"}},
+                "statement": {"subject": [{"name": path.name,
+                                           "digest": {"sha256": self.sha(path.read_bytes())}}]}}}
+            if change:
+                change(entry["verificationResult"])
+            return json.dumps([entry])
+        if args[:2] == ("release", "upload"):
+            raise AssertionError("a test uploaded a signature")
+        raise AssertionError(f"gh {args}")
+
+    def git(self, *args):
+        rc, out = 0, ""
+        if args[:2] == ("remote", "get-url"):
+            out = self.origin
+        elif args[0] == "ls-remote":
+            if self.remote_tag:
+                out = (f"{'d' * 40}\trefs/tags/{self.TAG}\n"
+                       f"{self.commit}\trefs/tags/{self.TAG}^{{}}\n")
+        elif args[0] == "fetch":
+            assert "+refs/heads/main:refs/remotes/origin/main" in args, args
+        elif args[0] == "cat-file":
+            rc = 0 if self.known else 128
+        elif args[0] == "merge-base":
+            assert args[1:] == ("--is-ancestor", self.commit, "refs/remotes/origin/main"), args
+            rc = self.on_main
+        elif args[0] == "log":
+            out = "Merge pull request #1 from DeskIT-app/release-9.9.9"
+        else:
+            raise AssertionError(f"git {args}")
+        return subprocess.CompletedProcess(["git", *args], rc, out, "")
+
+
+def _sign_release_tool():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("sign_release_probe",
+                                                  REPO / "dev" / "sign_release.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod          # dataclasses look their module up there
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.modules.pop(spec.name, None)
+    return mod
+
+
+_SIGN_RELEASE = []
+
+
+def _sign_release_refused():
+    """The Refused of the copy of dev\\sign_release.py the test loaded."""
+    return _SIGN_RELEASE[0].Refused
+
+
+def test_the_release_signer_signs_only_what_release_yml_built_from_main():
+    """Audit U1/C3 (2026-12-05): --sign used to countersign whatever the
+    draft held, 27 s after the build. Now --sign, --check and --verify
+    refuse unless latest.json is this tag's feed and names this release's
+    own installer and keyboard; both files, downloaded, are the SHA-256 (and
+    size) it names, and so is GitHub's digest of each and of the website's
+    unversioned copy; the tag's commit, as GitHub has it, is on origin/main;
+    and `gh attestation verify` says release.yml built each file from that
+    commit at that tag on a GitHub-hosted runner. Each refusal is its own
+    case here, with gh and git faked; --sign reaches the key only after all
+    of it held (and never for a published release), --verify answers 1 on
+    any of it even when the signature itself verifies."""
+    mod = _sign_release_tool()
+    _SIGN_RELEASE[:] = [mod]
+    tag = _DraftWorld.TAG
+
+    class KeyTouched(Exception):
+        pass
+
+    def key_touched():
+        raise KeyTouched()
+
+    def run(change=None, verb="check"):
+        world = _DraftWorld()
+        if change:
+            change(world)
+        mod._gh, mod._git = world.gh, world.git
+        mod._not_under_the_suite = lambda what: None
+        mod._read_private = key_touched
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            try:
+                rc = getattr(mod, verb)(tag)
+            except mod.Refused as e:
+                return world, "refused", str(e), out.getvalue()
+            except KeyTouched:
+                return world, "key", "", out.getvalue()
+        return world, rc, "", out.getvalue()
+
+    world, rc, why, said = run()
+    assert rc == 0 and not why, (why, said)
+    for text in (tag, world.commit, "Merge pull request #1", world.feed["sha256"],
+                 world.feed["apk_sha256"], "release.yml", "actions/runs/1",
+                 "nothing was signed"):
+        assert text in said, (text, said)
+    assert sum(c[:2] == ("attestation", "verify") for c in world.calls) == 2
+
+    def swap(name_of, body=b"swapped"):
+        def change(w):
+            w.files[name_of(w)] = body
+        return change
+
+    exe, apk = (lambda w: w.exe), (lambda w: w.apk)
+    cases = {
+        "no latest.json": (lambda w: setattr(w, "no_feed", True), "has no latest.json"),
+        "latest.json is not a feed": (lambda w: setattr(w, "raw_feed", b"<html>"),
+                                      "is not a feed"),
+        "the feed of another version": (lambda w: w.feed.update(version="9.9.8"),
+                                        "is the feed of 9.9.8"),
+        "an installer of another release": (
+            lambda w: w.feed.update(url="https://github.com/DeskIT-app/DeskIT/releases/"
+                                        "download/v1.0.0/DeskIT-Setup-1.0.0.exe"),
+            "sends copies to"),
+        "no keyboard in the feed": (
+            lambda w: [w.feed.pop(k) for k in ("apk_url", "apk_sha256", "ime_version_code")],
+            "does not name this release's keyboard"),
+        "the draft's installer swapped": (swap(exe), "GitHub's digest of DeskIT-Setup-9.9.9.exe"),
+        "the draft's keyboard swapped": (swap(apk), "GitHub's digest of DeskIT-keyboard-9.9.9.apk"),
+        "the feed's size is not the installer's": (
+            lambda w: w.feed.update(size=w.feed["size"] + 1), "bytes on GitHub"),
+        "the website's copy swapped": (
+            lambda w: w.listed.update({"DeskIT-Setup.exe": "sha256:" + "0" * 64}),
+            "the website's copy"),
+        "GitHub reports no digest": (lambda w: w.listed.update({w.exe: ""}),
+                                     "update the gh CLI"),
+        "the downloaded installer is not the feed's": (
+            lambda w: w.served.update({w.exe: b"served"}), "'s DeskIT-Setup-9.9.9.exe is "),
+        "the downloaded keyboard is not the feed's": (
+            lambda w: w.served.update({w.apk: b"served"}), "'s DeskIT-keyboard-9.9.9.apk is "),
+        "origin is another repository": (
+            lambda w: setattr(w, "origin", "https://github.com/someone/DeskIT.git"),
+            "this checkout's origin"),
+        "no such tag on GitHub": (lambda w: setattr(w, "remote_tag", False),
+                                  "is not a tag on github.com"),
+        "the tag's commit is not on main": (lambda w: setattr(w, "on_main", 1),
+                                            "is not on origin/main"),
+        "main does not contain the commit": (lambda w: setattr(w, "known", False),
+                                             "is not on origin/main"),
+        "no attestation for the installer": (
+            lambda w: w.attest.update({w.exe: "fail"}), "has no build attestation"),
+        "no attestation for the keyboard": (
+            lambda w: w.attest.update({w.apk: "fail"}), "has no build attestation"),
+        "an attestation of another file": (
+            lambda w: w.attest.update({w.apk: lambda r: r["statement"]["subject"][0]
+                                       ["digest"].update(sha256="0" * 64)}),
+            "no verified attestation names"),
+        "an attestation by another workflow": (
+            lambda w: w.attest.update({w.exe: lambda r: r["signature"]["certificate"]
+                                       .update(buildSignerURI="https://github.com/DeskIT-app/"
+                                               "DeskIT/.github/workflows/ci.yml@refs/tags/v9.9.9")}),
+            "no verified attestation names"),
+        "an attestation from another commit": (
+            lambda w: w.attest.update({w.exe: lambda r: r["signature"]["certificate"]
+                                       .update(sourceRepositoryDigest="e" * 40)}),
+            "no verified attestation names"),
+        "a self-hosted runner": (
+            lambda w: w.attest.update({w.apk: lambda r: r["signature"]["certificate"]
+                                       .update(runnerEnvironment="self-hosted")}),
+            "no verified attestation names"),
+    }
+    for label, (change, words) in cases.items():
+        for verb in ("check", "sign"):
+            world, rc, why, said = run(change, verb)
+            assert rc == "refused" and words in why, (label, verb, rc, why)
+            assert "nothing was signed" not in said, (label, verb)
+            assert not any(c[:2] == ("release", "upload") for c in world.calls), label
+
+    # --sign: a published release is refused before a byte is downloaded;
+    # a draft that passes every check reaches the key, and only then.
+    world, rc, why, _ = run(lambda w: setattr(w, "draft", False), "sign")
+    assert rc == "refused" and "already published" in why, why
+    assert [c[:2] for c in world.calls] == [("release", "view")], world.calls
+    world, rc, why, said = run(None, "sign")
+    assert rc == "key", (rc, why)
+    assert world.feed["sha256"] in said and world.commit in said, said
+    assert sum(c[:2] == ("attestation", "verify") for c in world.calls) == 2
+
+    # --verify: the same checks, read-only; 1 on any of them even when the
+    # signature itself verifies, 0 only when everything holds.
+    import update_sig
+    with _patched(update_sig, "verify", lambda data, sig, public=None: None):
+        world, rc, why, said = run(None, "verify")
+        assert rc == 0 and "is signed by the key" in said, (rc, why, said)
+        for label, (change, words) in cases.items():
+            world, rc, why, said = run(change, "verify")
+            assert rc == 1 and "NOT what release.yml built from main" in said \
+                and words in said, (label, rc, said)
+    world, rc, why, said = run(None, "verify")
+    assert rc == 1 and "NOT signed" in said, said
 
 
 def test_the_keyboard_key_is_the_owners_alone():
