@@ -133,7 +133,11 @@ Settings, under **When your PC can't be reached**.
   *from the cloud (Groq)* when the text is in. **What you said** on the phone marks it too.
 - **The price.** The provider hears that recording, and its words are less accurate than your
   PC's, with none of the words DeskIT learned. That is why it is a backup and never the first
-  road.
+  road. With Gemini (used only when there's no Groq key), Google's free tier may use the
+  recording to improve Google's products, and people at Google may review it; Groq says it
+  keeps nothing by default ([chapter 5](05-cloud) quotes both). The one-time screen and the
+  Settings line say this too, and a phone that said yes before that sentence was added shows
+  the one-time screen once more; until its **Done**, the backup waits.
 - **Afterwards.** The recording is deleted from the phone. Only the text goes on to your PCs,
   locked, and appears on their **Said** page marked *From the cloud* — only if your account
   keeps what you said.

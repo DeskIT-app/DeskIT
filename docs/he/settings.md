@@ -128,7 +128,7 @@ title: הגדרות
 | מפתח | מה זה | ברירת מחדל | אפשרויות |
 |---|---|---|---|
 | `privacy.offline` — Offline mode | Nothing leaves this computer. Dictation keeps working; cloud fixes, translation and updates pause. | off | on / off |
-| `privacy.cloud_text` — Text to the cloud | What you dictated or selected may go to Groq or Google under your own key, for the repair pass, punctuation, translation, lookup and the second reading. Opens only through its card, the first time a feature needs it. | off | on / off |
+| `privacy.cloud_text` — Text to the cloud | What you dictated or selected may go to Groq or Google under your own key, for the repair pass, punctuation, translation, lookup, the second reading and the one line of a "Claude finished" card. Opens only when you turn it on: here, through its card, or with a switch on the setup's Cloud keys page. A key press never opens it. | off | on / off |
 | `privacy.cloud_audio` — Recordings to the cloud | Your speech becomes words on this computer; a recording leaves only in a problem report whose Recording switch you turned on. The line stays so a yes given to an earlier version can be withdrawn. | off | on / off |
 | `privacy.cloud_screenshots` — Screen pictures to the cloud | The part of the screen you asked about may go to Groq or Google. Opens only through its card. | off | on / off |
 | `privacy.report_upload` — Sending problem reports | Only what the preview showed. Opens only through its card. | off | on / off |

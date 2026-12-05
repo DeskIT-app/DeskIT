@@ -27,9 +27,13 @@ none is required at this scale). Contact: **deskit-support@googlegroups.com**.
 
 Everything personal lives on your PC, in `%LOCALAPPDATA%\DeskIT`:
 
-- `audio\recent`, `audio\pending`, `corpus\` — recordings the app kept
-  (a ring of the last `vocab.keep_audio = 20`; the second reading keeps
-  `[review] keep_audio = 3`);
+- `audio\recent` — the last 50 recordings (`vocab.keep_audio`), so a
+  correction and the second reading can go back to the sound;
+  `audio\pending` — a recording that waits for the speech model;
+- `corpus\` — up to 400 recordings with the text the app checked for
+  them (`study.corpus_keep`, about three to four hours of your voice),
+  kept as material for teaching the model your voice; they never leave
+  the PC;
 - `logs\transcripts.log` — what you dictated, kept
   `[history] keep_days = 30` days;
 - `vocab.json`, `review.json` — the words it learned and the proposals
@@ -39,40 +43,63 @@ Everything personal lives on your PC, in `%LOCALAPPDATA%\DeskIT`:
 - pictures and clips go to your Pictures and Videos folders.
 
 Your voice stays on the PC. It leaves only inside a problem report you
-send, and only when you switch that report's Recording on. Signing in
-sends your account details to DeskIT's account server (section 4). The
-sync that comes with the account (the setup's last page turns it on,
+send, and only when you switch that report's Recording on. DeskIT needs
+an account to dictate: signing in sends your account details to
+DeskIT's account server (section 4), and one connection to that server
+stays open while you are signed in. The sync that comes with the
+account (signing in turns it on, the setup's last page shows it,
 Settings > Account > Withdraw turns it off) sends your changed
-settings, and, locked with a key only your own devices hold, the words
-DeskIT learned, the text of what you said and your cloud keys. Anything
-else leaves only when you switch a cloud feature on through its
-consent card (section 3). (The one thing DeskIT cannot hold back is what Microsoft
+settings as they are, and, locked with a key only your own devices
+hold, the words DeskIT learned, the text of what you said and your
+cloud keys. On its own, DeskIT also downloads the parts it needs on the
+first start and looks for a new version once a week (section 7).
+Anything else leaves only when you switch a cloud feature on, in
+section 3. (The one thing DeskIT cannot hold back is what Microsoft
 collects about its own WebView2 component while the desk is open as a
-web page — section 8.) To delete: Settings > Your data, per store, or "Delete
-everything on this PC"; the uninstaller asks "Remove my data too?".
+web page — section 8.) To delete: **Delete my account** on Settings >
+Account takes what the account holds; on this PC, the guide's chapter 8
+says how to delete one store or all of them, and the uninstaller asks
+"Remove my data too?".
 
 ## 3. Cloud features with your own key
 
-Off by default. Each kind has its own consent card and its own row in
-`consent.json`:
+Off by default. You turn one on yourself, in one of two places: the
+setup's Cloud keys page, where a provider's switch is your yes to
+"cloud text" and says next to it what leaves and what the provider
+says; or **Turn on** on Settings > Privacy, which shows the kind's
+consent card first. A key press never turns one on. Each kind has its
+own row in `consent.json`, with the version of the words you agreed to:
 
 | Kind | What is sent | To |
 |---|---|---|
-| cloud text | the dictated text, with the learned word pairs present in it; and, when Claude Code finishes a turn, the head and the tail of the message it finished with (up to 5,000 characters), so the "Claude finished" card can say it in one sentence — Groq only, never stored | `api.groq.com` or `generativelanguage.googleapis.com` |
+| cloud text | the text you dictated or selected (up to 5,000 characters a request), with the learned word pairs present in it, for the repair, punctuation, translation and lookup; every pasted dictation once more, in the background, for the second reading; and, when Claude Code finishes a turn, the head and the tail of the message it finished with (up to 5,000 characters), so the "Claude finished" card can say it in one sentence — Groq only, never stored | `api.groq.com` or `generativelanguage.googleapis.com` |
 | cloud audio | nothing since 2026-11-27: no feature on this PC sends a recording; a yes given before stays in `consent.json` until you withdraw it | — |
 | cloud screenshots | the region of the screen you picked | the same |
 
 Always under your own account and key: you are the provider's customer
 and DeskIT is your client software. The key is stored in Windows
-Credential Manager and is sent to that one provider only.
+Credential Manager on this PC and sent, as it is, only to the provider
+that issued it. While your settings sync to your account, a copy goes
+to your account too, locked with a key only your own devices hold
+(section 4).
 
-Provider facts the cards quote verbatim: `<the Gemini unpaid-tier
-sentences from D11 — "to provide, improve, and develop Google products
-and services", "human reviewers may read, annotate, and process your API
-input and output", "Do not submit sensitive, confidential, or personal
-information to the Unpaid Services", the EEA/UK/CH restriction — and
-Groq's retention statement, each with its source URL and the date it
-was read>`.
+What the providers say about what you send them, in their own words:
+
+- **Groq** ([Services Agreement](https://console.groq.com/docs/legal/services-agreement)
+  and [Your data](https://console.groq.com/docs/your-data), read
+  2026-06-22): Groq is "not permitted to use Inputs or Outputs for
+  training"; nothing is kept by default; "These logs are retained for up
+  to 30 days" when Groq logs inputs and outputs to troubleshoot errors or
+  investigate suspected abuse, unless you turn on Zero Data Retention in
+  the Groq console.
+- **Google, Gemini API free tier**
+  ([Gemini API terms](https://ai.google.dev/gemini-api/terms), read
+  2026-04-28): what you send is used "to provide, improve, and develop
+  Google products"; "human reviewers may read, annotate, and process
+  your API input and output"; "Do not submit sensitive, confidential, or
+  personal information to the Unpaid Services"; the free tier is not
+  offered in the European Economic Area, the UK and Switzerland, and
+  DeskIT does not check where you are.
 
 Both providers require users to be 18 or over for these features.
 
@@ -84,13 +111,18 @@ you sign out. Signed out, the app's window is a single landing card
 with the sign-in button and nothing else, until you sign in again. (An anonymous account, with no e-mail, exists for people
 who only want to send problem reports; the app offers it on the
 Account block.) Collected on sign-in: a user id; with Google, the e-mail address of the
-Google account you chose and the name Google gives, or the name you
-typed on the account page (held by the sign-in service, never shown to
-other users); the name of this PC as Windows reports it (or the name
-you typed), the app version, the Windows build, the hardware tier; the
-id of the session this device runs on, so that another device of yours
-can end it; timestamps; and the IP address as the processor sees it, in
-its logs only (kept one day).
+Google account you chose, the name Google gives, the address of your
+Google profile picture and Google's own id for that account (what
+Google hands the sign-in service), or the name you typed on the account
+page (held by the sign-in service, never shown to other users); the
+name of this PC as Windows reports it (or the name you typed), the app
+version, the Windows build, the hardware tier; the id of the session
+this device runs on, so that another device of yours can end it;
+timestamps; with each session, the IP address and the program's name
+(user agent) the sign-in service records for it, kept until that
+session ends (Sign out, Sign out of every PC, or Delete my account);
+and the IP address of every request as the processor sees it, in its
+logs only (kept one day).
 
 **Two syncs, one switch.** Both come with the account: the account
 card says your learned words and settings follow you to any PC you
@@ -98,9 +130,13 @@ sign in on, the sign-in press records the account and the two sync
 consents, the wizard's last page shows the one switch on with what it
 covers in a line, and Settings > Account > Withdraw turns either off at
 any later time, each on its own row. "Settings and
-words": your changed settings — minus every
-key, hotkey, device, folder, port and position, which never leave the
-PC — and the words the app learned from your corrections. "What you
+words": your changed settings and the words the app learned from your
+corrections. The settings travel as they are, so the server can read
+them; they never include a key, a hotkey, a device, a folder, a port or
+a position, nor what steers a prompt, a provider, a model or a device —
+the names and terms you gave the speech model, the language translation
+goes to, which provider each feature asks, whether a screen recording
+takes the microphone — which stay on each PC. "What you
 said": the text of what you dictated, translated, punctuated and looked
 up, one row per event, so the Said page is the same on every PC you
 sign into. Never audio, screenshots or clips. **Plain statement: what
@@ -110,14 +146,20 @@ words the app learned (since 1.0.7; a copy older than that still sends
 them unlocked until it is updated). The rows sit in the developer's
 database sealed; its security rules separate users from each other, and
 the lock keeps the project's administrator from reading what you said,
-your learned words or your keys.** The time and kind of each row stay
-readable so the syncs can order them. A new device gets the key when a
+your learned words or your keys.** Words an older copy sent unlocked
+stay readable on the server until a copy from 1.0.7 on, signed in to
+the same account, deletes them (those older than a day, once a day), or
+until the account is deleted. Readable beside each locked row of what
+you said: its time and kind, which of your devices it came from, the
+name of the speech engine and the length of the dictation in seconds —
+so the syncs can order the rows and the Said page can say where each
+came from; never a word of it. A new device gets the key when a
 device already signed in approves it (a code compared on both screens,
 and a press on each), or when you type the recovery key the app made for
 you; the server only
-ever carries the key wrapped. If even that is not acceptable, leave
-the "what you said" sync off — dictation and everything else work
-exactly the same.
+ever carries the key wrapped. If even that is not acceptable, turn the
+"what you said" sync off (Settings > Account > Withdraw) — dictation
+and everything else work exactly the same.
 
 **One connection stays open while you are signed in, syncs on or off.**
 Every signed-in copy keeps one connection to the account server, so that
@@ -134,15 +176,20 @@ attachments you ticked (a screenshot, a recording, the transcript, a
 settings snapshot — each passed through the redactor and previewed
 before Send).
 
-Purpose: keeping your words and settings with you across PCs; reading
-the reports you send. Voluntary: no law requires any of it; without an
-account there are no reports and no sync, and dictation is unaffected.
+Purpose: keeping your words and settings with you across PCs; letting
+your own devices reach each other; reading the reports you send. No law
+requires any of it, but DeskIT does: without a signed-in account its
+keys do nothing and the phone is refused. Each sync can be withdrawn on
+its own and dictation goes on; the account, its row and its one
+connection stay for as long as you are signed in.
 Recipients: Supabase Inc. as processor (region Frankfurt, EU); Google
 LLC for the sign-in itself; **Anthropic PBC when the owner processes
-reports with AI tools under his own account**. Retention: reports and
-attachments 12 months; synced words, settings and history for as long
-as the account exists; idle anonymous accounts 12 months; the owner's
-monthly backup 3 months. "Delete my account" in the app deletes
+reports with AI tools under his own account**. Retention: everything the
+account holds — its rows, the synced words, settings, what you said and
+keys, and the reports you sent with their files — stays until you
+delete the account. Withdrawing a sync stops it from then on; what it
+sent before stays. Nothing on the server is deleted on a schedule
+today, an idle anonymous account included. "Delete my account" in the app deletes
 everything at once — rows, files and the account; "Sign out" ends
 the session on that PC, and "Sign out of every PC" revokes every
 session of the account. Two accounts on one PC stay apart: when a
@@ -193,8 +240,13 @@ and you can turn it off there or in the phone's Settings. Every
 dictation that went this way says "from the cloud" on the keyboard. What
 this costs: the provider hears that recording (Groq says it keeps
 nothing by default and may log inputs for up to 30 days to investigate
-abuse or reliability), and its words are less accurate than your PC's,
-with none of the words DeskIT learned. Once the text is in the field the
+abuse or reliability; with Gemini, used only when there is no Groq key,
+Google's free tier may use the recording to improve Google's products,
+and people at Google may review it — section 3 quotes both), and its
+words are less accurate than your PC's, with none of the words DeskIT
+learned. The phone's one-time screen and its Settings line say the same,
+and a yes given before the Gemini sentence was added is asked for once
+more. Once the text is in the field the
 recording is deleted from the phone; only the text goes on to your PCs,
 locked with your account's own key, through the same history store your
 PCs already share, and only if your account keeps what you said. Your
@@ -209,11 +261,24 @@ Local files only, in your Pictures and Videos folders. Nothing is
 uploaded unless the cloud-screenshots consent is on or you tick an
 attachment in a report.
 
-## 7. The update check
+## 7. The update check and the downloads
 
-Off until asked once. When on: one request a week to `api.github.com`
-for the latest release's `latest.json`, with no identifier and no
-telemetry.
+On by default, and shown on the setup's Extras page before the first
+look, which comes ten minutes after a start; Settings turns it off.
+Once a week DeskIT asks GitHub for the latest release's `latest.json`:
+a few requests to `api.github.com`, `github.com` and GitHub's download
+host, with no identifier and no telemetry. GitHub sees the IP address
+and a fixed program name (`deskit/1.0`).
+
+On the first start, by itself and in the background, an installed copy
+downloads the parts it needs that are not on the PC yet: the Hebrew
+speech model (and, on a larger NVIDIA card, a second one for English)
+from Hugging Face (`huggingface.co` and its download hosts), and the
+libraries for screen recording and, on an NVIDIA card, NVIDIA's own
+libraries from PyPI (`files.pythonhosted.org`). Each file is checked
+against a fixed hash before it is used. Hugging Face and PyPI see the
+IP address, the same fixed program name and which files were asked
+for; nothing about you goes with them.
 
 ## 8. Every connection, listed
 

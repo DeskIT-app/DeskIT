@@ -27,9 +27,13 @@
 
 ## פרטיות
 
-הקול והטקסט נשארים במחשב. תכונות שמדברות עם שירות בענן — תיקון מילים, תרגום, מה־שכתוב־על־המסך —
-כבויות עד שתדביק מפתח משלך, ואז כל תכונה מבקשת הסכמה בנפרד ואומרת בדיוק מה נשלח ולאן.
-המפתח שלך נשמר במנהל האישורים של חלונות ולא בשום קובץ. הרשימה המלאה של השרתים שהאפליקציה
+הקול שלך נשאר במחשב; התמלול אף פעם לא עובר לענן. דסק-איט צריך חשבון: ההתחברות שולחת את פרטי
+החשבון שלך, וחיבור אחד לשרת החשבון נשאר פתוח כל עוד אתה מחובר. ההתחברות גם מדליקה את הסנכרון,
+ואפשר לבטל אותו: ההגדרות ששינית עוברות כמו שהן, והמילים שנלמדו, מה שאמרת ומפתחות הענן שלך עוברים
+נעולים במפתח שרק המכשירים שלך מחזיקים. תכונות ששולחות טקסט או תמונה של המסך לשירות בענן — תיקון
+מילים, תרגום, מה־שכתוב־על־המסך — כבויות עד שתדליק אותן עם מפתח משלך, במתג או בכרטיס שאומרים מה
+נשלח ולאן. המפתח שלך נשמר במנהל האישורים של חלונות ולא בשום קובץ; דסק-איט שולח אותו רק לספק שלו,
+ועותק נעול לחשבון שלך כל עוד הסנכרון פועל. הרשימה המלאה של השרתים שהאפליקציה
 בכלל מסוגלת לדבר איתם: [NETWORK.md](NETWORK.md). [מדיניות הפרטיות](https://deskit-app.github.io/DeskIT/privacy) ·
 [תנאי השימוש](https://deskit-app.github.io/DeskIT/terms).
 
@@ -56,9 +60,10 @@ Signing in sends your account details; the sync sends your settings. Learned wor
 - **[Download the installer](https://github.com/DeskIT-app/DeskIT/releases/latest/download/DeskIT-Setup.exe)** — `DeskIT-Setup.exe`, about 60 MB
   ([the release page](https://github.com/DeskIT-app/DeskIT/releases/latest): SHA-256, the VirusTotal scan, the attestation). Installs for your user only, no admin password.
 
-Windows 10 (1809+) or 11, 64-bit. The installer downloads the Hebrew model (1.6 GB, once, with
-your tick; an NVIDIA card's libraries too); the first start is a short wizard. An NVIDIA card
-makes transcription instant; without one it works, slower.
+Windows 10 (1809+) or 11, 64-bit. The first start is a short wizard, and meanwhile DeskIT
+downloads the Hebrew model by itself, in the background (1.6 GB, once, from Hugging Face; on an
+NVIDIA card its libraries too, from PyPI). An NVIDIA card makes transcription instant; without
+one it works, slower.
 Windows may warn once that the installer is unsigned —
 [why, and what to do](https://deskit-app.github.io/DeskIT/en/01-install); [Code signing policy](CODE_SIGNING_POLICY.md).
 
@@ -71,10 +76,15 @@ features, the phone keyboard, screenshots, your data, FAQ.
 
 ## Privacy
 
-Voice and text stay on the PC. Features that talk to a cloud service — word repair, translation,
-what's-on-my-screen — are off until you paste a key of your own, and then each one asks for
-consent separately and says exactly what is sent where. Your key lives in Windows Credential
-Manager, never in a file. Every host the app is able to talk to at all:
+Your voice stays on the PC; transcription never goes to the cloud. DeskIT needs an account:
+signing in sends your account details, and one connection to the account server stays open
+while you are signed in. Signing in also turns on the sync, which you can withdraw: your changed
+settings travel as they are, and your learned words, what you said and your cloud keys travel
+locked with a key only your own devices hold. Features that send text or a picture of the
+screen to a cloud service — word repair, translation, what's-on-my-screen — stay off until you
+turn them on with a key of your own, on a switch or a card that says what is sent where. Your key
+lives in Windows Credential Manager, never in a file; DeskIT sends it only to its provider, and a
+locked copy to your account while the sync is on. Every host the app is able to talk to at all:
 [NETWORK.md](NETWORK.md). [Privacy policy](https://deskit-app.github.io/DeskIT/privacy) ·
 [Terms](https://deskit-app.github.io/DeskIT/terms).
 

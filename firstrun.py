@@ -336,7 +336,9 @@ WORDS = {
     "extras.awake": "Keep this PC awake while DeskIT runs",
     "extras.awake.help": "Stops Windows from sleeping while it runs; Settings > General turns it off.",
     "extras.updates": "Check for updates weekly",
-    "extras.updates.help": "One request to github.com, no identifier sent.",
+    # A look is a few requests (api.github.com, then github.com and its
+    # download host for latest.json), not one (security audit 2026-12-05, P10).
+    "extras.updates.help": "A few requests to GitHub once a week, no identifier sent.",
     "extras.claude": "Connect Claude Code",
     "extras.claude.help": "Two hook lines in ~/.claude/settings.json: when Claude Code finishes or asks, DeskIT shows a card.",
     "extras.claude.other": "Claude Code is connected to another DeskIT copy ({folder}). Turn this on to move it here.",
@@ -356,14 +358,29 @@ WORDS = {
                        "with a key only your own devices hold. Never your voice. "
                        "Settings > Account > Withdraw turns it off."),
     "cloud.title": "Cloud keys",
-    "cloud.sub": ("Free keys for the features that need a language model. Only the text "
-                  "leaves this PC, never your voice; Settings > Privacy changes it later."),
+    # A switch here IS the cloud-text consent (the owner, 2026-09-19:
+    # "whoever turns it on, that is enough"), recorded with the consent
+    # card's text_version, so the page says what that card says before the
+    # switch: what leaves (the card's WHAT), to whom on whose key (the card
+    # title and ACCOUNT), and each provider's own sentence (the card's
+    # TERMS, consent_card._GROQ / _GEMINI, word for word; a test holds them
+    # equal). Until 2026-12-05 it said only "Only the text leaves this PC",
+    # and the yes it recorded also covered the second reading and Claude's
+    # last message, which the page never named (security audit, P2).
+    "cloud.sub": ("A switch on is your yes to send text, never your voice, under your own "
+                  "key: what you dictate or select, each pasted dictation again for the "
+                  "second reading, and Claude Code's last message for its card. "
+                  "Settings > Privacy turns it off."),
     "cloud.free": "Free · no credit card",
     "cloud.groq.unlocks": ("Fixes the words it misheard, puts in punctuation ({punctuate}) "
                            "and translates what you select ({translate})."),
     "cloud.groq.without": "Without it, what you say is pasted exactly as heard and those two keys do nothing.",
+    "cloud.groq.terms": ('Groq: "not permitted to use Inputs or Outputs for training"; nothing kept '
+                         'by default. 18+.'),
     "cloud.gemini.unlocks": "Translates what you select into English ({translate}) when Groq cannot answer.",
     "cloud.gemini.without": "Without it, Groq translates alone (if it is on); with neither, {translate} does nothing.",
+    "cloud.gemini.terms": ('Google (Gemini, free tier): used "to provide, improve, and develop Google '
+                           'products"; humans may read it. Not for the EU, UK or Switzerland. 18+.'),
     "cloud.wait": "Turn the switch off, or save a working key.",
     "cloud.checking": "Checking the key…",
     "done.title": "DeskIT is ready",
@@ -2786,7 +2803,10 @@ class Wizard:
         privacy.grant("cloud_text") with the card's text_version; off on
         both cards withdraws it. Under a switch that is on, the key's row
         (keyrow.KeyRow: locked dots + Change key once a key works); Next
-        waits while a card is on without a working key."""
+        waits while a card is on without a working key. Because the switch
+        is the consent, the page says what the consent card says first
+        (2026-12-05, security audit P2): the sub line names what leaves,
+        and each card carries its provider's own sentence."""
         self._head(WORDS["cloud.title"], WORDS["cloud.sub"])
         self.switches = {}
         keys = {"punctuate": _pretty(self.cfg.punctuate_hotkey) or "its key",
@@ -2794,6 +2814,8 @@ class Wizard:
         self.cloud_rows: dict[str, object] = {}
         self.cloud_slots: dict[str, tk.Frame] = {}
         self.cloud_cards: dict[str, ui.Card] = {}
+        self.cloud_without: dict[str, tk.Label] = {}
+        self.cloud_unlocks: dict[str, tk.Label] = {}
         for i, name in enumerate(("groq", "gemini")):
             card = self._card(pad=16)
             card.pack(fill="x", pady=(0, 12))
@@ -2808,11 +2830,25 @@ class Wizard:
                      font=(ui.UI, 12, "bold"), anchor="w").pack(side="left")
             tk.Label(top, text=WORDS["cloud.free"], bg=ui.CARD, fg=ui.FAINT,
                      font=(ui.UI, 9)).pack(side="right")
+            # What the key unlocks, what is missing without it, and the
+            # provider's own sentence about what it does with the text (the
+            # consent card's TERMS block: the switch is the consent). The
+            # "without" line goes while the card is on — the choice it
+            # argues for is made, and its room is the key row's: with both
+            # cards on the page must still show both rows (2026-12-05).
             for key, fg, size in ((f"cloud.{name}.unlocks", ui.FG, 10),
-                                  (f"cloud.{name}.without", ui.DIM, 9)):
-                tk.Label(card.body, text=WORDS[key].format(**keys), bg=ui.CARD, fg=fg,
-                         font=(ui.UI, size), anchor="w", justify="left",
-                         wraplength=INNER - 54 - 36).pack(fill="x", padx=(54, 0), pady=(4, 0))
+                                  (f"cloud.{name}.without", ui.DIM, 9),
+                                  (f"cloud.{name}.terms", ui.DIM, 9)):
+                label = tk.Label(card.body, text=WORDS[key].format(**keys), bg=ui.CARD,
+                                 fg=fg, font=(ui.UI, size), anchor="w", justify="left",
+                                 wraplength=INNER - 54 - 36)
+                if key.endswith(".unlocks"):
+                    self.cloud_unlocks[name] = label
+                if key.endswith(".without"):
+                    self.cloud_without[name] = label
+                    if self.clouds[name]:
+                        continue
+                label.pack(fill="x", padx=(54, 0), pady=(2, 0))
             slot = tk.Frame(card.body, bg=ui.CARD)
             slot.pack(fill="x", padx=(54, 0))
             self.cloud_slots[name] = slot
@@ -2855,6 +2891,13 @@ class Wizard:
                 return
         self.clouds[name] = on
         self.extras["cloud"] = any(self.clouds.values())
+        without = getattr(self, "cloud_without", {}).get(name)
+        if without is not None:
+            if on:
+                without.pack_forget()
+            elif not without.winfo_manager():
+                without.pack(fill="x", padx=(54, 0), pady=(2, 0),
+                             after=self.cloud_unlocks[name])
         if on:
             self._cloud_row(name)
         else:

@@ -48221,6 +48221,93 @@ def test_the_cloud_keys_page_has_a_card_per_key_and_waits_for_a_working_one():
             shutil.rmtree(d, ignore_errors=True)
 
 
+def test_the_cloud_keys_page_says_what_its_switch_agrees_to():
+    """A switch on the wizard's Cloud keys page IS the cloud-text consent
+    (the owner's word, 2026-09-19), recorded with the consent card's
+    text_version — so the page has to say what that card says before the
+    switch records anything. Until 2026-12-05 it said only "Only the text
+    leaves this PC", while the yes it recorded also covered the second
+    reading's background pass and Claude Code's last message, and Google's
+    free-tier terms were nowhere on it (security audit 2026-12-05, P2).
+    Now: the card's WHAT in plain words above the cards, each provider's
+    own sentence on its card word for word as the consent card quotes it.
+    The room is the "without" line's while a card is on (the choice it
+    argues for is made): with one card on the page fits above Back and
+    Next as it did before (the foot is packed first, so a page that grows
+    clips its own tail), and with both on, both key fields are on screen
+    (before the words, both on already cut 51 px of the tail; now 24)."""
+    import consent_card as cc
+    import firstrun
+    import keyrow
+    import privacy
+
+    assert firstrun.WORDS["cloud.groq.terms"] == cc._GROQ
+    assert firstrun.WORDS["cloud.gemini.terms"] == cc._GEMINI
+    sub = firstrun.WORDS["cloud.sub"].lower()
+    for must in ("your yes", "never your voice", "second reading", "claude code",
+                 "your own key", "settings > privacy"):
+        assert must in sub, must
+    card = dict(cc.card_for("cloud_text")["blocks"])
+    assert "5,000 characters" in card[cc.WHAT] and "second reading" in card[cc.WHOM]
+
+    cfg = dataclasses.replace(config_mod.load(REPO / "defaults.toml"),
+                              setup=config_mod.SetupConfig(done=False))
+    d, s, t = _layer_files()
+    offers = {"portable": True, "model": None, "pack": None, "detector": None, "tier": "gpu"}
+    with _patched(paths, "SETTINGS_FILE", s), _patched(paths, "STATE_FILE", t), \
+            _patched(keyrow, "probe", lambda name: 3), _test_cred_prefix():
+        privacy.withdraw("cloud_text")
+        try:
+            w = firstrun.Wizard(cfg, facts={"tier": "gpu"}, offers=offers)
+        except Exception as err:                             # noqa: BLE001
+            print(f"    (skipped: no Tk window — {err})")
+            return
+        try:
+            w.page = firstrun.PAGES.index("cloud")
+            w._show_page()
+            w.root.update()
+            words = {c.cget("text") for card_ in w.cloud_cards.values()
+                     for c in card_.body.winfo_children() if c.winfo_class() == "Label"}
+            assert cc._GROQ in words and cc._GEMINI in words, words
+            def settle():
+                deadline = time.monotonic() + 1.0
+                while time.monotonic() < deadline:
+                    w.root.update()
+                    time.sleep(0.02)
+                w.root.update_idletasks()
+
+            without = w.cloud_without["groq"]
+            assert without.winfo_manager() == "pack"
+            w.switches["cloud.groq"].toggle()
+            settle()
+            row = privacy.consent("cloud_text")
+            assert row is not None and row["text_version"] == cc.card_for("cloud_text")["text_version"]
+            assert not without.winfo_manager(), "the without line stayed under a card that is on"
+            need, have = w.body.winfo_reqheight(), w.body.winfo_height()
+            assert need <= have, f"the page needs {need} px and has {have}: its tail is cut"
+
+            w.switches["cloud.gemini"].toggle()
+            settle()
+            assert set(w.cloud_rows) == {"groq", "gemini"}, w.cloud_rows
+            limit = w.body.winfo_rooty() + w.body.winfo_height()
+            for name, key_row in w.cloud_rows.items():
+                bottom = key_row.field.winfo_rooty() + key_row.field.winfo_height()
+                assert bottom <= limit, f"{name}'s key field is cut: {bottom} > {limit}"
+
+            w.switches["cloud.groq"].toggle()
+            settle()
+            assert without.winfo_manager() == "pack", "the without line did not come back"
+            kids = w.cloud_cards["groq"].body.pack_slaves()
+            assert kids.index(without) == kids.index(w.cloud_unlocks["groq"]) + 1, "back in the wrong place"
+        finally:
+            privacy.withdraw("cloud_text")
+            try:
+                w.root.destroy()
+            except Exception:                                # noqa: BLE001
+                pass
+            shutil.rmtree(d, ignore_errors=True)
+
+
 def test_the_extras_page_asks_before_taking_the_claude_door():
     """The Connect Claude Code row when another DeskIT copy's lines are
     in Claude Code's settings.json (2026-09-22): drawn OFF with the

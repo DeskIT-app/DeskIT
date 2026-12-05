@@ -73,8 +73,8 @@ Settings > Screen) is not downloaded again.
 
 ## Updating
 
-DeskIT looks for a newer version once a week (one request to github.com, no identifier; the
-switch is under **Settings > Privacy**). When there is one, **Settings > General** shows it with
+DeskIT looks for a newer version once a week (a few requests to GitHub, no identifier; on by
+default, the switch is under **Settings > General**). When there is one, **Settings > General** shows it with
 a **Download and install** button; the download is checked against its SHA-256 before the
 installer runs.
 

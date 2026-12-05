@@ -28,6 +28,7 @@ title: 8. הנתונים שלך
 | היומן של האפליקציה | `logs\app.log` | בלי תמלולים — מה שבקשת תמיכה עשויה לכלול |
 | כל חיבור | `logs\network.log` | מקום Network קורא את זה |
 | ההקלטות האחרונות | `audio\recent`, `audio\pending` | recent: ה־N האחרונות ללמידה; pending: הכתבה שמחכה למודל |
+| הקלטות שנשמרות כדי ללמד את המודל את הקול שלך | `corpus\` | עד 400 הקלטות עם הטקסט שדסק-איט בדק להן, הישנות שנבדקו רק במכונה נזרקות ראשונות; אף פעם לא נשלחות לשום מקום |
 | המודל העברי | `models\` | 1.62 ג׳יגה; מוחקים ו־Home מציע את ההורדה שוב |
 | הספריות של אנבידיה | `packs\` | חבילת הכרטיס, אם התקנת |
 | צילומי מסך וקליפים | `captures\` | |
@@ -35,12 +36,17 @@ title: 8. הנתונים שלך
 
 ## כמה זמן דברים נשמרים
 
-> Audio: the last 50 recordings · History: 30 days · Learned words: until you forget one · Reports: on this PC until you delete them · Lookups: the last 500 answers, on this PC · The speech model: until you delete it · Nothing on any server unless you pressed Send.
+> Audio: the last 50 recordings, and up to 400 more with their checked text, for teaching the model your voice · History: 30 days · Learned words: until you forget one · Reports: on this PC until you delete them · Lookups: the last 500 answers, on this PC · The speech model: until you delete it · In your account: your settings and, locked, your learned words, what you said and your cloud keys, while the sync is on, and the reports you sent — until you delete the account.
 
-כלומר: שמע — 50 ההקלטות האחרונות; היסטוריה — 30 יום; מילים שלמד — עד שתשכח אחת; דיווחים —
-במחשב הזה עד שתמחק; חיפושים — 500 התשובות האחרונות, במחשב הזה; מודל הדיבור — עד שתמחק; שום
-דבר בשום שרת אלא אם לחצת Send. המספרים הם הגדרות: `vocab.keep_audio`, `history.keep_days`,
-`lookup.cache_entries` בדף ההגדרות, ו־`history.keep_days = 0` מכבה את ההיסטוריה.
+כלומר: שמע — 50 ההקלטות האחרונות, ועוד עד 400 עם הטקסט שנבדק להן, כדי ללמד את המודל את הקול
+שלך; היסטוריה — 30 יום; מילים שלמד — עד שתשכח אחת; דיווחים — במחשב הזה עד שתמחק; חיפושים — 500
+התשובות האחרונות, במחשב הזה; מודל הדיבור — עד שתמחק; בחשבון שלך — ההגדרות, ונעולים המילים
+שלמד, מה שאמרת ומפתחות הענן, כל עוד הסנכרון פועל, והדיווחים ששלחת — עד שתמחק את החשבון.
+`history.keep_days` נמצא ב־**Settings > Privacy** (0 מכבה את ההיסטוריה); שאר המספרים —
+`vocab.keep_audio`, `study.corpus_keep`, `lookup.cache_entries` — הם שורות ב־`defaults.toml`
+שליד התוכנה. מה שהחשבון שלך שומר נמחק
+ב־**Delete my account** ב־**Settings > Account**; ביטול סנכרון עוצר אותו מאותו רגע ומשאיר את
+מה שכבר נשלח.
 
 ## מחיקה
 
@@ -65,5 +71,6 @@ title: 8. הנתונים שלך
 ## מעבר למחשב אחר
 
 מעתיקים את התיקייה (`%LOCALAPPDATA%\DeskIT`) לאותו מקום במחשב השני אחרי שמתקינים שם את
-דסק-איט. מפתחות אף פעם לא בתיקייה: מדביקים אותם שוב. `state.json` נוקב במיקרופון ובשכבה
+דסק-איט. מפתחות אף פעם לא בתיקייה: מדביקים אותם שוב, או מתחברים עם אותו חשבון, וההגדרות,
+המילים והמפתחות מגיעים איתו (מה שאמרת והמפתחות — אחרי שמכשיר אחר שלך מאשר את המחשב החדש). `state.json` נוקב במיקרופון ובשכבה
 של המחשב הזה; מוחקים אותו במחשב השני והאשף רץ פעם נוספת.

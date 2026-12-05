@@ -10,6 +10,17 @@ one primary action, and the logo with its yellow dot. Fonts are the app's
 own Rubik, self-hosted, so a visitor's browser talks to nobody but GitHub
 Pages. Every URL is what it was: Google's sign-in screen links the home
 page, /privacy and /terms.
+
+The content policy (security audit 2026-12-05, B2): GitHub Pages sets no
+header but HSTS, so the policy rides in a meta tag. It is what the pages
+load and nothing more: images from this site and the grain's data: SVG
+(site.css), styles and fonts from this site only (no inline style: a
+table's column alignment would need one, and no page has one); no script
+at all, no frame, no form, no base. keyboard.html carries the same policy
+but for its own style block ('unsafe-inline' for styles only). A script slipped into a page's Markdown would not
+run. frame-ancestors and nosniff cannot ride in a meta tag; they need a
+header, which Pages cannot send. dev/test_docs.py holds the policy and
+the pages to each other.
 {%- endcomment -%}
 {%- assign home = false -%}
 {%- if page.url == "/" or page.url == "/index.html" -%}{%- assign home = true -%}{%- endif -%}
@@ -27,6 +38,8 @@ page, /privacy and /terms.
 <html lang="{{ lang }}" dir="{{ dir }}">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#080a14">

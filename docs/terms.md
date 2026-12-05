@@ -9,15 +9,19 @@ text_version: "2026-09-17-draft"
 (plan chapter 16). The app itself needs no terms: it is free software
 under the Apache License 2.0, which already disclaims warranty and
 liability, and nothing is shown at install. This page is for the one
-thing the owner operates for you — the optional account — and is shown
-once, inside the account sign-up card, with a single "I agree"
-checkbox. Never shown to a user who stays local.
+thing the owner operates for you — the account, which DeskIT needs
+before it dictates. The setup's account page links this page and the
+privacy policy beside the sign-in button; there is no separate
+"I agree" box: signing in (or creating an account) is your agreement.
 
 ## What the service is
 
-Problem reports and, later, settings sync, run by Yoav Shimron on
-Supabase. It is free. It may be paused or ended with notice in the
-release notes; the app keeps working locally either way.
+The account, run by Yoav Shimron on Supabase: the sign-in, the sync of
+your settings, learned words, what you said and your cloud keys between
+your devices, the road from your phone to your PC when you are away
+from home, and the problem reports you choose to send. It is free. It
+may be paused or ended with notice in the release notes. Today DeskIT
+needs a signed-in account to dictate.
 
 ## Acceptable use
 
@@ -50,9 +54,10 @@ Israeli law; the courts of `<the owner's district>`, Israel.
 
 ## Changes
 
-A new `text_version` asks for the checkbox again at the next use of
-the account. Without agreement the account cannot be used; the app
-itself keeps running.
+When these terms change, the account's consent gets a new
+`text_version`, and the app asks you again on its Home page. Until you
+say yes, the account's syncs and your phone's way to your PC wait;
+dictation on a PC that is signed in keeps working.
 
 ## Contact
 
