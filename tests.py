@@ -3980,8 +3980,12 @@ def test_an_ending_crammed_onto_the_last_word_is_dropped_too():
     assert lw.word_anomaly(36.48, 36.58, 0.461) < 1, "faster-whisper: normal"
     assert lw.invented_ending(said + [("נכון.", 36.48, 36.58, 0.461)],
                               peaks) == 1
-    # the decoder sure of it: kept, wherever it sits
+    # the decoder sure of it: kept, wherever it sits — squeezed so short
+    # that faster-whisper's own test calls it anomalous, too
     assert lw.invented_ending(said + [("נכון.", 36.48, 36.58, 0.9)],
+                              peaks) == 0
+    assert lw.word_anomaly(36.48, 36.54, 0.9) >= 1
+    assert lw.invented_ending(said + [("נכון.", 36.48, 36.54, 0.9)],
                               peaks) == 0
     # longer than SQUEEZED_S: kept
     assert lw.invented_ending(said + [("נכון.", 36.46, 36.58, 0.461)],
@@ -3993,7 +3997,9 @@ def test_an_ending_crammed_onto_the_last_word_is_dropped_too():
     # never the whole dictation
     assert lw.invented_ending([("נכון.", 36.48, 36.58, 0.461)], peaks) == 0
 
-    # 3 (S4): the walk back over what the decoder doubts, over the quiet
+    # 3 (S4): the walk back over what the decoder doubts, over the quiet.
+    # The quiet begins at 4.87 here by construction; in the recording it
+    # is 0.0005 at most from 4.87 on, under every word the walk takes
     peaks = _measured_ending(4.60, [
         0.0045, 0.0034, 0.0034, 0.0025, 0.0015, 0.0011, 0.0019, 0.0037,
         0.0037, 0.0044, 0.0037, 0.0049, 0.0043, 0.0051, 0.0047, 0.0028,
@@ -4014,6 +4020,90 @@ def test_an_ending_crammed_onto_the_last_word_is_dropped_too():
     # the walk never empties the dictation
     assert lw.invented_ending([("1", 4.87, 4.87, 0.3), (".5", 4.87, 5.11, 0.2)]
                               + squeezed, peaks) == 5
+
+
+def test_a_real_word_on_the_end_of_the_sound_stays():
+    """The review of the crammed test (2026-12-05) found real words it
+    took, each one kept now: a confident short LAST word squeezed onto the
+    end of the sound (a lost final "לא" reverses the sentence), a confident
+    short word just before a crammed ending, a real doubted word the
+    walk back reached over the pause it was stretched across, a walk
+    started from an empty token, a rolling tail's lead, a lone mark the
+    walk took and stopped after, and "the sound ends there" asked of too
+    little audio. Of 1,573 real last words measured that day, the 40 the
+    aligner squeezed were all at p 0.997 or more (CRAMMED_P)."""
+    from transcribers import local_whisper as lw
+
+    def audio(*spans):
+        out = []
+        for seconds, peak in spans:
+            out += [peak] * int(round(seconds / 0.01))
+        return out
+
+    # the sound from 1.0 to 2.05 s, then 0.4 s of quiet
+    sound = audio((1.0, 0.0005), (1.05, 0.04), (0.4, 0.0003))
+    said = [("אני", 1.0, 1.3, 0.99), ("אמרתי", 1.3, 1.9, 0.98)]
+    # a confident last word the aligner squeezed onto the end of the sound,
+    # anomalous by faster-whisper's own test: kept
+    assert lw.word_anomaly(1.94, 2.0, 0.95) >= 1
+    assert lw.invented_ending(said + [("לא", 1.94, 2.0, 0.95)], sound) == 0
+    # ...and two of them
+    assert lw.invented_ending([("אמרתי", 1.0, 1.89, 0.98),
+                               ("זה", 1.89, 1.94, 0.97),
+                               ("לא", 1.94, 2.0, 0.96)], sound) == 0
+    # the same word, doubted: the lone crammed word, dropped
+    assert lw.invented_ending(said + [("לא", 1.94, 2.0, 0.45)], sound) == 1
+
+    # a confident short word before a crammed ending is not taken with it:
+    # the crammed run is counted from its first doubted word
+    longer = audio((1.0, 0.0005), (1.05, 0.04), (0.5, 0.0003))
+    assert lw.invented_ending([("אמרתי", 1.0, 1.84, 0.98),
+                               ("לא", 1.84, 1.92, 0.98),
+                               ("תודה", 1.92, 1.94, 0.5),
+                               ("רבה.", 1.94, 2.0, 0.9)], longer) == 2
+
+    # the sound from 1.0 to 1.8 s, then 2 s of quiet
+    pause = audio((1.0, 0.0005), (0.8, 0.04), (2.0, 0.0003))
+    stretched = [("אני", 1.0, 1.3, 0.99), ("חושב", 1.3, 1.6, 0.98),
+                 ("שכן", 1.6, 2.3, 0.45)]     # said 1.6-1.8, stamped to 2.3
+    ending = [("תודה", 2.6, 2.62, 0.4), ("רבה.", 2.62, 2.64, 0.9)]
+    # the walk takes only a word with no sound under it at all
+    assert lw.invented_ending(stretched + ending, pause) == 2
+    # an empty token is no invented word: dropped alone, no walk from it,
+    # and on the end of the sound it is not even that
+    assert lw.invented_ending(stretched + [("", 2.3, 2.3, 0.1)], pause) == 1
+    assert lw.invented_ending([("אני", 1.0, 1.5, 0.99),
+                               ("בא", 1.5, 1.95, 0.98),
+                               ("", 1.95, 2.0, 0.1)],
+                              audio((1.0, 0.0005), (1.0, 0.04),
+                                    (0.5, 0.0003))) == 0
+
+    # a lone mark goes with the walk only together with a doubted word
+    walked = [("אני", 1.0, 1.5, 0.99), ("בא", 1.5, 1.8, 0.98),
+              (",", 1.8, 1.8, 0.2), ("זה", 2.2, 2.4, 0.3)] + ending
+    assert lw.invented_ending(walked, pause) == 3
+    walked = [("אני", 1.0, 1.5, 0.99), ("בא", 1.5, 1.8, 0.98),
+              ("שם", 1.9, 2.1, 0.3), (",", 2.1, 2.1, 0.2),
+              ("זה", 2.2, 2.4, 0.3)] + ending
+    assert lw.invented_ending(walked, pause) == 5
+
+    # a rolling tail: the walk stays inside the text's own words (the lead
+    # belongs to the window before) and leaves the last real one of them
+    tail = [("אני", 1.0, 1.3, 0.99), ("שם", 2.0, 2.2, 0.3)] + ending
+    assert lw.invented_ending(tail, pause) == 3
+    assert lw.invented_ending(tail, pause, own=3) == 2
+
+    # "the sound ends there": loud for at most DECAY_S after the run, then
+    # AFTER_QUIET_S of quiet at least
+    def ends(fading, quiet):
+        return lw.invented_ending(
+            said + [("לא", 1.94, 2.0, 0.45)],
+            audio((1.0, 0.0005), (1.0, 0.04)) + [0.04] * fading
+            + [0.0003] * quiet)
+    assert ends(15, 20) == 1
+    assert ends(16, 40) == 0
+    assert ends(15, 19) == 0
+    assert ends(0, 34) == 0 and ends(0, 35) == 1
 
 
 def test_a_cut_the_whole_text_checks_would_eat_is_not_made():

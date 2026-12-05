@@ -564,11 +564,20 @@ def _decoder_tally() -> dict:
 #   - CRAMMED ONTO THE END OF THE SOUND passes for quiet: a squeezed run (or
 #     the lone word below) whose sound is gone within DECAY_S of its end,
 #     with at least AFTER_QUIET_S of the clip after it. A real squeezed word
-#     in running speech has speech after it; this asks for none.
+#     in running speech has speech after it; this asks for none. But a real
+#     LAST word can be squeezed onto the end of the sound too (40 of them
+#     below, 12 ending the sound), so here the run must also begin with a
+#     word the decoder doubts (under CRAMMED_P), and it is counted from that
+#     word on: a confident short word before it is not taken with it.
 #   - THE LONE CRAMMED WORD: the last word alone, at most SQUEEZED_S long
 #     and under LOW_P, over quiet or crammed onto the end of the sound.
 #   - THE WALK BACK: once an ending is found, the words before it that the
-#     decoder doubts (under LOW_P) AND that sit over quiet go with it.
+#     decoder doubts (under LOW_P) AND that have no sound under them go
+#     with it (every 10 ms under the bar, not the median: _walk_back) — a
+#     lone mark only together with such a word, never a rolling tail's lead
+#     (that belongs to the window before), and never the last real word of
+#     the text's own. An ending that is all empty tokens (S4's last one is
+#     an empty word) is no invented word, and starts no walk.
 # Measured 2026-12-05 over every decode with its audio still on disk: the
 # 2026-11-29 card's stored GPU decodes (1,656 of the 2,318: 50 of his 64
 # recordings are still in the Dev's recent\, the 114 public clips), and the
@@ -576,6 +585,9 @@ def _decoder_tally() -> dict:
 # beside the three cases, one more ending dropped (a doubled "תודה רבה" of
 # night16's). Of 1,578 real LAST words there, none was under p 0.5; of
 # 35,308 real words before the last, 83 were 0.10 s or less AND under 0.5.
+# The review of that change found a real confident short last word ("... לא",
+# 0.06 s, p 0.95, the sound ending 0.05 s after it) dropped by the crammed
+# test on duration alone — which would reverse a sentence — hence CRAMMED_P.
 
 #: Seconds after the end of a squeezed run the sound may still be fading
 #: (the first clip: 0.05 s over the bar after the run, then zero).
@@ -586,6 +598,12 @@ AFTER_QUIET_S = 0.2
 #: A word the decoder gives less than this is one it doubts. Real LAST
 #: words measured 2026-12-05: none under it in 1,578.
 LOW_P = 0.5
+#: A run crammed onto the end of the sound must begin with a word the
+#: decoder gives less than this. Real LAST words measured 2026-12-05 (1,573
+#: with the truth to say so): 1 under 0.6, 3 under 0.7; the 40 the aligner
+#: squeezed all 0.997 or more, 12 of them ending the sound. The first clip's
+#: "תודה" had 0.518.
+CRAMMED_P = 0.6
 
 #: A word the aligner gave less time than this was squeezed. faster-whisper's
 #: word_anomaly_score starts counting under 0.133 s and reaches half a point
@@ -667,19 +685,53 @@ def _squeezed_run(words) -> int:
         counted.append((start, end, p))
     if not counted:
         return 0
-    ordered = counted[::-1][:8]          # faster-whisper scores the first 8
+    return run if _anomalous(counted[::-1]) else 0
+
+
+def _anomalous(timed) -> bool:
+    """faster-whisper's own test of a run of (start, end, probability), in
+    order: its first 8 words score at least one a word, or three in all."""
+    ordered = timed[:8]                  # faster-whisper scores the first 8
     score = sum(word_anomaly(*w) for w in ordered)
-    return run if score >= 3 or score + 0.01 >= len(ordered) else 0
+    return bool(ordered) and (score >= 3 or score + 0.01 >= len(ordered))
+
+
+def _crammed_run(words) -> int:
+    """The squeezed run as the crammed test takes it (invented_ending): from
+    its first word the decoder doubts (under CRAMMED_P) to the end -> its
+    length, lone marks after it included, when faster-whisper's test calls
+    that part anomalous; 0 when there is none. A confident word before the
+    doubted one is left out of it, and an empty word is not doubt."""
+    run, taken, timed = 0, 0, []
+    for word in reversed(words):
+        if _mark(word):
+            run += 1
+            continue
+        try:
+            start, end, p = float(word[1]), float(word[2]), float(word[3])
+            length = _length(word)
+        except (TypeError, ValueError, IndexError):
+            return 0
+        if length > SQUEEZED_S:
+            break
+        run += 1
+        timed.append((start, end, p))
+        if p < CRAMMED_P and str(word[0]).strip():
+            taken, part = run, len(timed)
+    if not taken:
+        return 0
+    return taken if _anomalous(timed[:part][::-1]) else 0
 
 
 def _lone_word(words) -> int:
-    """The last word alone (lone marks after it included), squeezed and
-    doubted — at most SQUEEZED_S long and under LOW_P -> its count, 0 when
-    it is not. faster-whisper's score calls such a word normal (0.49 at
-    0.10 s); it is asked for more of the audio instead (invented_ending)."""
+    """The last word alone (lone marks and empty words after it included),
+    squeezed and doubted — at most SQUEEZED_S long and under LOW_P -> its
+    count, 0 when it is not. faster-whisper's score calls such a word
+    normal (0.49 at 0.10 s); it is asked for more of the audio instead
+    (invented_ending)."""
     run = 0
     for word in reversed(words):
-        if _mark(word):
+        if _mark(word) or not str(word[0]).strip():
             run += 1
             continue
         try:
@@ -692,26 +744,29 @@ def _lone_word(words) -> int:
 
 
 def _ends_the_sound(peaks, stop: float, bar: float) -> bool:
-    """Whether the sound is gone by DECAY_S after `stop` (seconds) and the
-    clip goes on, quiet, for at least AFTER_QUIET_S: a run over the last
-    of the sound, with no speech after it."""
+    """Whether the sound is gone within DECAY_S of `stop` (seconds) and the
+    clip goes on, quiet, for at least AFTER_QUIET_S after that: a run over
+    the last of the sound, with no speech after it."""
     after = peaks[max(0, int(math.ceil(stop / CHUNK_S - 1e-6))):]
-    if len(after) * CHUNK_S < AFTER_QUIET_S - 1e-9:
+    fading = int(round(DECAY_S / CHUNK_S))
+    if len(after) < fading + int(round(AFTER_QUIET_S / CHUNK_S)):
         return False
     loud = [i for i, peak in enumerate(after) if peak >= bar]
-    return not loud or loud[-1] * CHUNK_S <= DECAY_S + 1e-9
+    return not loud or loud[-1] < fading
 
 
-def _quiet_under(peaks, begin: float, stop: float, bar: float):
+def _quiet_under(peaks, begin: float, stop: float, bar: float,
+                 whole: bool = False):
     """Whether the median 10 ms peak from `begin` to `stop` is under `bar`
-    -> True / False, None when the span is past the end of the audio."""
+    (`whole`: every one of them) -> True / False, None when the span is
+    past the end of the audio."""
     stop = max(stop, begin + CHUNK_S)
     first = max(0, int(begin / CHUNK_S + 1e-6))
     last = min(len(peaks), int(math.ceil(stop / CHUNK_S - 1e-6)))
     under = sorted(peaks[first:last])
     if not under:
         return None
-    return under[len(under) // 2] < bar
+    return (under[-1] if whole else under[len(under) // 2]) < bar
 
 
 def _doubted_segment(words, segments) -> int:
@@ -736,7 +791,7 @@ def _doubted_segment(words, segments) -> int:
     return count
 
 
-def invented_ending(words, peaks, segments=None) -> int:
+def invented_ending(words, peaks, segments=None, own=None) -> int:
     """How many of the last `words` ((word, start, end, probability), times
     in seconds from the start of the audio) are an ending the decoder
     invented over the quiet, or onto the fading end of the last real word
@@ -745,44 +800,74 @@ def invented_ending(words, peaks, segments=None) -> int:
     asked for only once the words themselves already look invented, so a
     dictation that ends in speech costs nothing. `segments`, when given,
     is (avg_logprob, word count) per segment of the decode, for the
-    second shape. The block above says what each condition is for."""
+    second shape. `own`: how many of the last `words` are the text's own
+    (a rolling tail's, without its lead) — the walk back stays inside
+    them. The block above says what each condition is for."""
     words = list(words or [])
-    squeezed, lone = _squeezed_run(words), _lone_word(words)
-    run = max(squeezed, lone, _doubted_segment(words, segments))
-    if not run or run >= len(words):
+    lone = _lone_word(words)
+    run = max(_squeezed_run(words), lone, _doubted_segment(words, segments))
+    crammed = max(_crammed_run(words), lone)
+    if not run and not crammed:
         return 0
-    if not _real_before(words, run):
-        return 0                         # nothing real would be left
-    timed = [w for w in words[-run:] if not _mark(w)] or words[-run:]
-    if callable(peaks):
-        peaks = peaks()
-    peaks = list(peaks or [])
-    if not peaks:
-        return 0
-    try:
-        begin = min(float(w[1]) for w in timed)
-        stop = max(max(float(w[2]) for w in timed), begin + CHUNK_S)
-    except (TypeError, ValueError, IndexError):
-        return 0
-    bar = quiet_bar(peaks)
-    quiet = _quiet_under(peaks, begin, stop, bar)
-    if quiet is None:
-        return 0                         # stamped past the end of the audio
-    if not quiet and not (run in (squeezed, lone)
-                          and _ends_the_sound(peaks, stop, bar)):
+    audio: dict = {}
+
+    def said_nothing(count: int, onto_the_end: bool) -> bool:
+        # over quiet, or (onto_the_end) over the last of the sound
+        if not count or count >= len(words) or not _real_before(words, count):
+            return False                 # nothing real would be left
+        timed = [w for w in words[-count:] if not _mark(w)] or words[-count:]
+        try:
+            begin = min(float(w[1]) for w in timed)
+            stop = max(max(float(w[2]) for w in timed), begin + CHUNK_S)
+        except (TypeError, ValueError, IndexError):
+            return False
+        if "peaks" not in audio:
+            got = peaks() if callable(peaks) else peaks
+            audio["peaks"] = list(got or [])
+            audio["bar"] = quiet_bar(audio["peaks"]) if audio["peaks"] else 0
+        if not audio["peaks"]:
+            return False
+        quiet = _quiet_under(audio["peaks"], begin, stop, audio["bar"])
+        if quiet is None:
+            return False                 # stamped past the end of the audio
+        return quiet or (onto_the_end and _ends_the_sound(
+            audio["peaks"], stop, audio["bar"]))
+
+    if said_nothing(run, False):
+        found = run
+    elif said_nothing(crammed, True):
+        found = crammed
+    else:
         return 0                         # said over sound: a real word
-    # the walk back: what the decoder doubts, over the quiet, before it
-    while run < len(words) and _real_before(words, run + 1):
-        word = words[-run - 1]
-        if not _mark(word):
-            try:
-                if float(word[3]) >= LOW_P or not _quiet_under(
-                        peaks, float(word[1]), float(word[2]), bar):
-                    break
-            except (TypeError, ValueError, IndexError):
-                break
-        run += 1
-    return run
+    if not any(str(w[0]).strip() for w in words[-found:] if not _mark(w)):
+        return found                     # empty tokens: no word to walk from
+    return _walk_back(words, found, audio["peaks"], audio["bar"], own)
+
+
+def _walk_back(words, run: int, peaks, bar: float, own=None) -> int:
+    """The walk back from an ending of `run` words: the words before it the
+    decoder doubts (under LOW_P) with no sound at all under them go with
+    it, a lone mark only together with such a word -> the new run. It
+    stays inside the last `own` words (the text's own) and leaves a real
+    word of them. No sound at all, not the median: a real doubted word
+    stretched over the pause after it still has its own sound under it
+    (measured 2026-12-05: of the real words under p 0.5 over quiet by the
+    median, 27, six had none; S4's ".5" and "1" had 0.0005 at most)."""
+    scope = words[len(words) - own:] if own and own < len(words) else words
+    while True:
+        step = 1
+        while run + step < len(scope) and _mark(scope[-run - step]):
+            step += 1                    # marks go with the word before them
+        if run + step >= len(scope) or not _real_before(scope, run + step):
+            return run
+        word = scope[-run - step]
+        try:
+            if float(word[3]) >= LOW_P or not _quiet_under(
+                    peaks, float(word[1]), float(word[2]), bar, whole=True):
+                return run
+        except (TypeError, ValueError, IndexError):
+            return run
+        run += step
 
 
 def _real_before(words, run: int) -> bool:
@@ -1569,7 +1654,9 @@ class LocalWhisperTranscriber:
             segments = [(getattr(s, "avg_logprob", None),
                          len(getattr(s, "words", None) or []))
                         for s in segs]
-            count = invented_ending(words, peaks, segments)
+            count = invented_ending(
+                words, peaks, segments,
+                own=None if shown is None else len(shown))
             if not count:
                 return text, ""
             cut = cut_text(count)
@@ -1593,7 +1680,7 @@ class LocalWhisperTranscriber:
             # counted, never a word (D8): the words go to transcripts.log
             # (main.App._note_dropped) and stay in the sidecar's `words`
             log.info("decoder: dropped an invented ending — %d word(s) in "
-                     "%.2f s at the end, over quiet", count,
+                     "%.2f s at the end, over quiet", len(gone),
                      max(0.0, float(gone[-1][2]) - float(gone[0][1])))
         dropped = cleanup_mod.strip_bidi_controls(
             " ".join(str(w[0]).strip() for w in gone)).strip()
