@@ -187,16 +187,27 @@ def retention_sentence() -> str:
     """Chapter 4.9's sentence, from the file's own numbers."""
     cfg = config_mod.load(DEFAULTS)
     audio = cfg.vocab.keep_audio
+    corpus = getattr(cfg.study, "corpus_keep", 0)
     days = cfg.history.keep_days
     lookups = getattr(cfg.lookup, "cache_entries", 0)
     audio_words = f"the last {audio} recordings" if audio else "none kept"
+    # corpus\ (study.corpus_keep): recordings with their checked text, the
+    # model's teaching material, on this PC only (security audit 2026-12-05,
+    # P8: the sentence named the ring of recent\ and not this store)
+    if corpus:
+        audio_words += (f", and up to {corpus} more with their checked text, "
+                        f"for teaching the model your voice")
     days_words = f"{days} days" if days else "off"
     lookup_words = (f"the last {lookups} answers, on this PC" if lookups
                     else "not kept")
+    # The account (P1): signing in turns the sync on, so "Nothing on any
+    # server unless you pressed Send" was not true on any signed-in copy.
     return (f"Audio: {audio_words} · History: {days_words} · Learned words: until "
             f"you forget one · Reports: on this PC until you delete them · "
             f"Lookups: {lookup_words} · The speech model: until you delete it · "
-            f"Nothing on any server unless you pressed Send.")
+            f"In your account: your settings and, locked, your learned words, "
+            f"what you said and your cloud keys, while the sync is on, and the "
+            f"reports you sent — until you delete the account.")
 
 
 def string_tables() -> dict[str, dict]:

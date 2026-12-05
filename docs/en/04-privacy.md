@@ -11,6 +11,12 @@ Signing in sends your account details; the sync sends your settings.
 Learned words, what you said and cloud keys sync locked, for your devices only.
 Anything else of yours leaves only when you turn it on yourself.
 
+DeskIT needs an account to dictate, and while you are signed in one connection to its server
+stays open, syncs on or off. It carries that something changed and which of your devices
+changed it, never a word you said; [the privacy policy](../privacy) says what the account
+holds, what of it the server can read, and for how long. On its own DeskIT also downloads the
+parts it needs on the first start and looks for a new version once a week.
+
 Every claim below comes with a way to check it that does not require trusting us. Four of the
 checks take ten minutes together; two more are for the sceptic with an afternoon.
 
@@ -30,16 +36,16 @@ The wording next to every key field, so you have seen it before you paste a key:
 
 ## The checks
 
-1. **Storage (2 minutes).** Paste a key on the Keys page. Open Control Panel > Credential Manager > Windows Credentials > Generic Credentials and find `DeskIT/groq`. Delete it there; the Keys page now shows "no key". Search the folder `%LOCALAPPDATA%\DeskIT` for the first eight characters of the key: no hit. What this proves: the key is in Windows' store, not in any DeskIT file. What it does not prove: that another program running as you cannot read it (Credential Manager and DPAPI are per-user, not per-app), which is why the wording is "never leaves your PC to us", not "unreadable on your PC".
-2. **Egress during plain dictation (3 minutes).** Open Settings > Privacy > EVERY CONNECTION > Open the Network screen, dictate three sentences with every cloud switch off. The table shows nothing, or only `127.0.0.1` rows if Ollama is installed. Then turn on Offline mode and press the repair or translate key: the feature says it is offline, and a refused row appears naming the host it would have used.
+1. **Storage (2 minutes).** Paste a key on the Keys page. Open Control Panel > Credential Manager > Windows Credentials > Generic Credentials and find `DeskIT/groq`. Delete it there; the Keys page now shows "no key". Search the folder `%LOCALAPPDATA%\DeskIT` for the first eight characters of the key: no hit. What this proves: the key is in Windows' store, not in any DeskIT file. What it does not prove: that another program running as you cannot read it (Credential Manager and DPAPI are per-user, not per-app), which is why the wording says where the key is kept and where it is sent, not "unreadable on your PC".
+2. **Egress during plain dictation (3 minutes).** Open Settings > Privacy > EVERY CONNECTION > Open the Network screen, dictate three sentences with every cloud switch off. The table shows no provider: only rows to the account's host (`account`, and `history` while the "what you said" sync is on), and `127.0.0.1` rows if Ollama is installed. Then turn on Offline mode and press the repair or translate key: the feature says it is offline, and a refused row appears naming the host it would have used.
 3. **Offline refuses (2 minutes).** With a key saved and cloud text consented, switch Offline on: every cloud feature refuses; switch it off: they work. The gate is code, not a prompt.
-4. **The schema (3 minutes).** Open `supabase/migrations/0001_init.sql` in the repository. Read the column list of every table: no column named or shaped for a key, and the CHECK constraints that reject key-shaped strings are in the same file. RLS is enabled on every table in the same file.
+4. **The schema (3 minutes).** Open `supabase/migrations/` in the repository and read the files in order. Read the column list of every table: the columns that hold what you said, your learned words and your cloud keys accept only sealed text (the CHECK `is_sealed()`), the others carry the CHECK that rejects key-shaped strings (`looks_like_key()`), and RLS is enabled on every table.
 5. **The tree (10 minutes, optional).** Run `deskit --verify`: it recomputes `MANIFEST.sha256` over `python\` and `app\` and prints any difference; compare the manifest's hash with the one in the GitHub release and the attestation. Read `net.py`: the allowlist is one constant near the top, and the test `test_only_net_imports_transport` in the product test file is the grep.
 6. **Independent packet check (30 minutes, optional).** Enable Windows Firewall logging for allowed connections (the guide gives the two `netsh` lines as text, chapter 14) or run Wireshark filtered to `pythonw.exe`, then diff the destinations against `network.log`: the sets match. The sceptic who does this has verified the window is honest without trusting the developer.
 
 Where the Keys page is: **Settings > Privacy**, the block **YOUR CLOUD KEYS**. Offline mode is
-on the same tab. Check 4 applies once the optional account exists (a later version); until
-then the migration in the repository is the promise, checkable in advance.
+on the same tab. Check 4 reads what the repository says the account server is; whether the
+live server matches it is the one thing you cannot check from outside (below).
 
 ![Offline mode on, and the refused row on the Network place](../img/04-offline-refused-row.png)
 
@@ -68,8 +74,7 @@ off again afterwards (`... allowedconnections disable`).
 
 ## What we do not claim
 
-The live account service, when it exists, is the owner's word; only the published migration
-is checkable. The installer is not byte-reproducible (installer timestamps), only the tree is.
+The live account service is the owner's word; only the published migrations are checkable. The installer is not byte-reproducible (installer timestamps), only the tree is.
 Any store readable by your own Windows account is readable by malware running as that account.
 And DeskIT does not geolocate: the Gemini free tier is not offered in the EEA, the UK and
 Switzerland, and observing that is yours to do — the consent card quotes Google's sentence and

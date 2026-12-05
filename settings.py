@@ -649,9 +649,11 @@ TABS: tuple[Tab, ...] = (
             Friendly("privacy.cloud_text", "Text to the cloud",
                      "What you dictated or selected may go to Groq or "
                      "Google under your own key, for the repair pass, "
-                     "punctuation, translation, lookup and the second "
-                     "reading. Opens only through its card, the first time "
-                     "a feature needs it."),
+                     "punctuation, translation, lookup, the second "
+                     "reading and the one line of a \"Claude finished\" "
+                     "card. Opens only when you turn it on: here, "
+                     "through its card, or with a switch on the setup's "
+                     "Cloud keys page. A key press never opens it."),
             Friendly("privacy.cloud_audio", "Recordings to the cloud",
                      "Your speech becomes words on this computer; a "
                      "recording leaves only in a problem report whose "

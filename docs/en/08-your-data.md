@@ -29,6 +29,7 @@ opens each of these with a button:
 | the app's log | `logs\app.log` | no transcripts in it — what a support request may include |
 | every connection | `logs\network.log` | the Network place reads this |
 | the last recordings | `audio\recent`, `audio\pending` | recent: the last N for teaching; pending: a dictation that waits for the model |
+| recordings kept for teaching the model your voice | `corpus\` | up to 400 recordings with the text DeskIT checked for them, the oldest machine-checked ones dropped first; never sent anywhere |
 | the Hebrew model | `models\` | 1.62 GB; delete it and Home offers the download again |
 | NVIDIA's libraries | `packs\` | the GPU pack, if you installed it |
 | screenshots and clips | `captures\` | |
@@ -36,10 +37,12 @@ opens each of these with a button:
 
 ## How long things are kept
 
-> Audio: the last 50 recordings · History: 30 days · Learned words: until you forget one · Reports: on this PC until you delete them · Lookups: the last 500 answers, on this PC · The speech model: until you delete it · Nothing on any server unless you pressed Send.
+> Audio: the last 50 recordings, and up to 400 more with their checked text, for teaching the model your voice · History: 30 days · Learned words: until you forget one · Reports: on this PC until you delete them · Lookups: the last 500 answers, on this PC · The speech model: until you delete it · In your account: your settings and, locked, your learned words, what you said and your cloud keys, while the sync is on, and the reports you sent — until you delete the account.
 
-The numbers are settings: `vocab.keep_audio`, `history.keep_days`, `lookup.cache_entries`
-on the Settings page, and `history.keep_days = 0` turns the history off.
+`history.keep_days` is on **Settings > Privacy** (0 turns the history off); the other numbers
+— `vocab.keep_audio`, `study.corpus_keep`, `lookup.cache_entries` — are lines in
+`defaults.toml` beside the program. What your account keeps goes with **Delete my account** on **Settings > Account**;
+withdrawing a sync stops it from then on and leaves what it sent before.
 
 ## Deleting
 
@@ -65,5 +68,7 @@ on the Settings page, and `history.keep_days = 0` turns the history off.
 ## Moving to another PC
 
 Copy the folder (`%LOCALAPPDATA%\DeskIT`) into the same place on the other PC after installing
-DeskIT there. Keys are never in the folder: paste them again. `state.json` names this PC's
+DeskIT there. Keys are never in the folder: paste them again, or sign in with the same account,
+which brings your settings, words and keys (what you said and the keys once another device of
+yours approves the new PC). `state.json` names this PC's
 microphone and tier; delete it on the other PC and the wizard runs once more.

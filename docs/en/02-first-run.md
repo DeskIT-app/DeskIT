@@ -138,11 +138,16 @@ its key unlocks and what you do without it:
 - **Groq** fixes the words it misheard, puts in punctuation (Ctrl+F2) and translates what you
   select (F8). Without it, what you say is pasted exactly as heard and those two keys do
   nothing.
-- **Gemini** translates what you select (F8) and goes first for it. Without it, Groq
-  translates; with neither key, F8 does nothing.
+- **Gemini** translates what you select (F8) when Groq cannot answer. Without it, Groq
+  translates alone; with neither key, F8 does nothing.
 
-A card's switch is the consent ([chapter 5](05-cloud) says what leaves and to whom) and opens
-the key's field under it, with the way to a free key. **Save key** checks the key with the
+A card's switch is the consent to send text to the cloud, so the page says what you agree to
+before you turn one on: the line above the cards says what leaves (what you dictate or
+select, each pasted dictation again for the second reading, and Claude Code's last message
+for its card — never your voice, always under your own key), and each card carries its
+provider's own sentence about what it does with it ([chapter 5](05-cloud) quotes them whole).
+The switch opens the key's field under it, with the way to a free key; while a card is on,
+its *Without it* line gives the field its room. **Save key** checks the key with the
 provider at once; a key that works is drawn as a row of dots with **Change key** beside it.
 **Change key** opens an empty field with **Save** and **Cancel** — Cancel keeps the saved key,
 and a new key the provider refuses gives the saved one back. **Next** waits while a card is on
@@ -159,7 +164,7 @@ stand and written only if you move them:
 | switch | what it does |
 |---|---|
 | Keep this PC awake while DeskIT runs | On. Windows does not sleep while DeskIT runs; Settings > General turns it off. |
-| Check for updates weekly | On. One request to github.com, no identifier. |
+| Check for updates weekly | On. A few requests to GitHub once a week, no identifier. |
 | Connect Claude Code | Off. Two hook lines in `~/.claude/settings.json`: when Claude Code finishes or asks, DeskIT shows a card and plays a cue. One copy of DeskIT at a time: if another copy on this PC is connected, the row says so and turning it on asks first — answer *Yes, connect this one* and the other is disconnected. |
 
 ## Ready

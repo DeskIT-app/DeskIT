@@ -24,7 +24,8 @@ Home shows the model's row with its button; a download resumes on the next start
 it stopped. If it never finishes, **Settings > Dictation > Delete and re-download** removes the
 partial folder — DeskIT never loads a partial model. A managed or filtered network may block
 huggingface.co; the **Network** place shows the refused host. This is the top issue of every
-comparable app, which is why the download asks first, shows bytes, and resumes.
+comparable app, which is why the download runs by itself in the background, says on Home how
+far it is, and resumes.
 
 **I have no NVIDIA card — does it work?**
 Yes, on the processor: transcription takes about as long as you spoke. Your voice never
@@ -56,12 +57,18 @@ device under **Settings > General**. The wizard (`main.py --setup`) shows the ba
 
 **Where are my keys, and can you see them?**
 Control Panel > Credential Manager > Windows Credentials > `DeskIT/groq`, `DeskIT/gemini`.
-They go only to api.groq.com / generativelanguage.googleapis.com under your account;
+DeskIT sends each as it is only to its provider (api.groq.com / generativelanguage.googleapis.com),
+under your own account there. While your settings sync to your DeskIT account, a copy goes
+there too, locked with a key only your own devices hold, so the server cannot read it;
 [chapter 4](04-privacy) shows how to verify that yourself.
 
 **What leaves my PC when everything is off?**
-Nothing — not even the update check, if you turned that switch off. The **Network** place is
-empty during plain dictation.
+Never your voice. DeskIT needs an account, and while you are signed in one connection to the
+account server stays open: with every cloud switch off, both syncs withdrawn and the update
+check off, what passes is that something changed and which of your devices changed it, your
+account's and each device's row (its name and versions), and, while a device asks to join,
+its name and code — never a word you said. The **Network** place shows every request. Offline
+mode, on **Settings > Privacy**, stops all of it, and dictation keeps working.
 
 **Does the phone app send my voice through the internet?**
 At home, no: phone → your PC over your own Wi-Fi, TLS to your PC's certificate. Away from home
@@ -75,8 +82,10 @@ in the phone's Settings.
 too?", then remove the keys in Credential Manager.
 
 **Can I move DeskIT to another PC?**
-Copy `%LOCALAPPDATA%\DeskIT` into the same place on the other PC; keys are never in the
-folder, paste them again.
+Sign in with the same account there: your settings, words and keys come with it (what you
+said and the keys once another device of yours approves the new PC). Or copy
+`%LOCALAPPDATA%\DeskIT` into the same place on the other PC; keys are never in the folder,
+paste them again.
 
 **Is it free? Is there a paid tier?**
 Free and open source (Apache-2.0). The only things that can cost money are the providers'
