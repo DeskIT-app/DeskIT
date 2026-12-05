@@ -218,7 +218,8 @@ class HomeActivity : Activity() {
         super.onResume()
         resumed = true
         // The cloud backup, seen once, on a phone that has joined (stage 2b): Done is the yes.
-        if (!backupShown && Link.joined(this) && !Backup.asked(this)) {
+        // Once more when its words changed since a yes (Backup.WORDS_VERSION, askAgain).
+        if (!backupShown && Link.joined(this) && (!Backup.asked(this) || Backup.askAgain(this))) {
             backupShown = true
             startActivity(Intent(this, BackupActivity::class.java))
         }

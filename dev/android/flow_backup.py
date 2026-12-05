@@ -197,6 +197,7 @@ def flow_lands():
                   "Use the cloud", "If your PC can't be reached, your recording goes to Groq with "
                   "your own key. You can turn this off here or in Settings.",
                   "Groq hears the recording, and its words are less accurate than your PC's.",
+                  "and people at Google may review it.",   # Gemini's free tier, P4 2026-12-05
                   "Done")), 10), fd.in_field()[:400])
         check("with a key, it does not ask for one", "Add a key" not in fd.in_field())
         drive.shot("b1_once_backup_on")
@@ -204,7 +205,8 @@ def flow_lands():
         done_once()
         prefs = drive.as_app("cat", "shared_prefs/backup.xml", check=False)
         check("Done records the yes: the words and their version, on the phone",
-              "phone-cloud-audio-en-2026-11-11" in prefs and "If your PC can" in prefs, prefs[:300])
+              "phone-cloud-audio-en-2026-12-05" in prefs and "If your PC can" in prefs
+              and "people at Google may review it" in prefs, prefs[:300])
         check("the phone's row says the switch is on, for the PCs",
               until(lambda: link_backup(acct) is True, 30), str(link_backup(acct)))
 

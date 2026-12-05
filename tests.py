@@ -10460,6 +10460,98 @@ def test_the_keyboard_has_its_own_identity_and_no_default_pc() -> None:
             assert f'<exclude domain="{domain}" path="." />' in inside, (road, domain)
 
 
+def test_the_keyboards_release_build_speaks_no_cleartext() -> None:
+    """Security audit 2026-12-05, M1 (checklist MOB-4: cleartext only for dev
+    hosts in debug builds). The release network config let 10.0.2.2 through in
+    plain HTTP, the emulator's host, which on a 10.x network is anybody's PC:
+    the pasted line's bearer token would have gone to it in the clear. The
+    exception lives in src/debug now, which a release APK never contains, and
+    the flows of dev/android, which build debug, still reach their fakes there."""
+    app = REPO / "android" / "app" / "src"
+    main_cfg = (app / "main" / "res" / "xml" / "network_security_config.xml").read_text("utf-8")
+    body = main_cfg.split("-->", 1)[-1]
+    assert '<base-config cleartextTrafficPermitted="false" />' in body, body
+    assert "domain-config" not in body and 'cleartextTrafficPermitted="true"' not in body, body
+    assert "10.0.2.2" not in body and "trust-anchors" not in body, body
+    debug_cfg = (app / "debug" / "res" / "xml" / "network_security_config.xml").read_text("utf-8")
+    debug_body = debug_cfg.split("-->", 1)[-1]
+    assert '<base-config cleartextTrafficPermitted="false" />' in debug_body, debug_body
+    assert ('<domain-config cleartextTrafficPermitted="true">' in debug_body
+            and '<domain includeSubdomains="false">10.0.2.2</domain>' in debug_body), debug_body
+    assert debug_body.count("<domain ") == 1, debug_body
+    for manifest in (app / "main" / "AndroidManifest.xml", app / "debug" / "AndroidManifest.xml"):
+        assert "usesCleartextTraffic" not in manifest.read_text("utf-8"), manifest
+    assert 'android:networkSecurityConfig="@xml/network_security_config"' in \
+        (app / "main" / "AndroidManifest.xml").read_text("utf-8")
+
+
+def test_the_phones_lookup_box_sends_nothing_before_a_tap() -> None:
+    """Security audit 2026-12-05, M3 (checklist MOB-3). LookupActivity is
+    exported for the selection menu's PROCESS_TEXT, so any app on the phone can
+    start it with any text; it used to ask the PC at once, which let an app
+    spend the person's lookups in a loop. The PC is asked from ask() alone, the
+    Look up button's tap, which ignores taps through another app's window."""
+    kt = (REPO / "android" / "app" / "src" / "main" / "java" / "io" / "github" / "deskit_app"
+          / "deskit" / "LookupActivity.kt").read_text("utf-8")
+    on_create = kt.split("override fun onCreate", 1)[1].split("private fun ask(", 1)[0]
+    ask = kt.split("private fun ask(", 1)[1].split("private fun say(", 1)[0]
+    assert "Transcriber.lookup" not in on_create and "thread" not in on_create, on_create
+    assert "Link.ask(this) { Transcriber.lookup(it, selected) }" in ask, ask
+    assert ask.index("asked = true") < ask.index("thread {"), ask
+    assert "if (!asked) {" in on_create and "ask(selected)" in on_create, on_create
+    assert "filterTouchesWhenObscured = true" in on_create
+    assert "getString(R.string.look_up)" in on_create
+    strings = (REPO / "android" / "app" / "src" / "main" / "res" / "values" / "strings.xml").read_text("utf-8")
+    assert '<string name="look_up">Look up</string>' in strings
+    # the flows that open the box tap it before they wait for the answer
+    for flow in ("flow_door.py", "app_shots.py"):
+        text = (REPO / "dev" / "android" / flow).read_text("utf-8")
+        opened = [m.start() for m in re.finditer(r"\.LookupActivity", text)]
+        assert opened, flow
+        for start in opened:
+            after = text[start:start + 600]
+            assert 'drive.tap("^Look up$"' in after, (flow, after)
+
+
+def test_the_phones_cloud_backup_names_geminis_free_tier_terms() -> None:
+    """Security audit 2026-12-05, P4 (checklist PRIV-6). The phone's cloud
+    backup is on by default and sends the recording to Gemini when that is the
+    only key; its one-time screen said only that the provider hears it. The
+    words the yes is given to now carry Gemini's free-tier terms, as the desk's
+    consent card quotes them (consent_card._GEMINI), on the one-time screen and
+    beside the Settings switch, in the recorded yes, and under a new
+    WORDS_VERSION, so a yes to the old words is asked again (Backup.askAgain)."""
+    import consent_card
+    kt_dir = (REPO / "android" / "app" / "src" / "main" / "java" / "io" / "github"
+              / "deskit_app" / "deskit")
+    strings = (REPO / "android" / "app" / "src" / "main" / "res" / "values"
+               / "strings.xml").read_text("utf-8")
+    m = re.search(r'<string name="backup_gemini_terms">([^<]+)</string>', strings)
+    assert m, "no backup_gemini_terms"
+    words = m.group(1)
+    assert "Gemini" in words and "improve Google" in words and "people at Google may review" in words
+    # the same two facts the desk's card states for Gemini's free tier
+    assert "improve" in consent_card._GEMINI and "humans may read" in consent_card._GEMINI
+    backup = (kt_dir / "Backup.kt").read_text("utf-8")
+    version = re.search(r'const val WORDS_VERSION = "([^"]+)"', backup).group(1)
+    assert version != "phone-cloud-audio-en-2026-11-11" and version >= "phone-cloud-audio-en-2026-12-05"
+    assert "fun askAgain(c: Context): Boolean = asked(c) && switchOn(c) && !consented(c)" in backup
+    home = (kt_dir / "HomeActivity.kt").read_text("utf-8")
+    assert "(!Backup.asked(this) || Backup.askAgain(this))" in home
+    once = (kt_dir / "BackupActivity.kt").read_text("utf-8")
+    done = once.split("private fun done()", 1)[1]
+    assert "R.string.backup_gemini_terms" in done, "the yes on the one-time screen"
+    assert "body(getString(R.string.backup_gemini_terms)" in once, "shown on the one-time screen"
+    cards = (kt_dir / "CloudCards.kt").read_text("utf-8")
+    yes = cards.split("fun yesWords()", 1)[1].split("\n\n", 1)[0]
+    assert "R.string.backup_gemini_terms" in yes, "the yes from the Settings switch"
+    assert "body(s(R.string.backup_gemini_terms)" in cards, "shown beside the Settings switch"
+    # the default stays on (his call, 2026-11-06): only the words changed
+    assert "getBoolean(ON, true)" in backup
+    # the emulator flow checks the version the phone records
+    assert f'"{version}" in prefs' in (REPO / "dev" / "android" / "flow_backup.py").read_text("utf-8")
+
+
 def test_needs_translation_skips_text_with_no_hebrew() -> None:
     """Every skipped call is one saved from a 20-per-day bucket."""
     import translate as translate_mod

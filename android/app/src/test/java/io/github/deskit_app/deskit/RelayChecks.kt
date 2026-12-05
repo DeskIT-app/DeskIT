@@ -323,4 +323,85 @@ internal fun relayChecks(check: (String, Boolean) -> Unit) {
     } catch (e: java.io.IOException) {
         true
     })
+
+    // ---- a server that sends what it should not (security audit 2026-12-05, M4) ----
+    // Only the TLS peer can do this, the account's Realtime: a dishonest or broken server.
+    // Before the fix the first crashed the reader thread (an uncaught exception, which on
+    // Android ends the keyboard's process) and the second piled up without a bound.
+    hostile { out ->
+        // a 64-bit length with its top bit set: -1 as a Long
+        out.write(0x81); out.write(127); repeat(8) { out.write(0xff) }
+    }.let { (got, ws, uncaught) ->
+        check("a frame of a negative length closes the socket, before anything is allocated ($uncaught, ${ws.why})",
+              got == GONE && ws.closed && uncaught.isEmpty() && "of -1 bytes" in ws.why)
+    }
+    hostile { out ->
+        out.write(0x81); out.write(127)
+        for (shift in 56 downTo 0 step 8) out.write(((Long.MAX_VALUE shr shift) and 0xff).toInt())
+    }.let { (got, ws, uncaught) ->
+        check("a frame longer than MAX_FRAME is refused the same way (${ws.why})",
+              got == GONE && ws.closed && uncaught.isEmpty() && "websocket frame of" in ws.why)
+    }
+    hostile { out ->
+        // one text message in pieces of a megabyte, none of them the last: never a FIN
+        val piece = 1_000_000
+        for (i in 0 until (Ws.MAX_FRAME / piece) + 2) {
+            out.write(if (i == 0) 0x01 else 0x00); out.write(127)
+            for (shift in 56 downTo 0 step 8) out.write(((piece.toLong() shr shift) and 0xff).toInt())
+            out.write(ByteArray(piece) { 'a'.code.toByte() })
+        }
+    }.let { (got, ws, uncaught) ->
+        check("a message in pieces is refused once its pieces pass MAX_FRAME together (${ws.why})",
+              got == GONE && ws.closed && uncaught.isEmpty() && "message over" in ws.why)
+    }
+}
+
+/**
+ * A websocket server of its own on loopback that answers the handshake and then lets
+ * [send] write whatever it likes; it holds the socket until the client lets it go, or
+ * for eight seconds. The answer: what the client's queue said within three seconds
+ * ([GONE] when it gave up on the socket, null when it was still reading), the client,
+ * and whatever left one of the client's threads uncaught meanwhile.
+ */
+private fun hostile(send: (java.io.OutputStream) -> Unit): Triple<String?, Ws, List<Throwable>> {
+    val uncaught = java.util.Collections.synchronizedList(ArrayList<Throwable>())
+    val before = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { _, e -> uncaught.add(e) }
+    val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+    try {
+        val serving = thread {
+            try {
+                server.accept().use { s ->
+                    s.soTimeout = 8000
+                    val input = s.getInputStream()
+                    val out = java.io.BufferedOutputStream(s.getOutputStream())
+                    val head = StringBuilder()
+                    while (!head.endsWith("\r\n\r\n")) {
+                        val b = input.read()
+                        if (b < 0) return@use
+                        head.append(b.toChar())
+                    }
+                    val key = Regex("Sec-WebSocket-Key: (\\S+)").find(head)!!.groupValues[1]
+                    val accept = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-1")
+                        .digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()))
+                    out.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" +
+                        "Connection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n").toByteArray())
+                    send(out)
+                    out.flush()
+                    while (input.read() >= 0) { /* until the client hangs up */ }
+                }
+            } catch (e: java.io.IOException) {
+                // the client hung up while this was still writing: what a refusal looks like
+            }
+        }
+        val ws = Ws.open("ws://127.0.0.1:${server.localPort}/", emptyMap(), 5000)
+        val got = ws.next(3000)
+        Thread.sleep(300)            // an uncaught one reaches the handler after the reader's finally
+        ws.close()
+        serving.join(10_000)
+        return Triple(got, ws, ArrayList(uncaught))
+    } finally {
+        server.close()
+        Thread.setDefaultUncaughtExceptionHandler(before)
+    }
 }

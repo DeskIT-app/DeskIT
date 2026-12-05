@@ -209,6 +209,19 @@ object Relay {
     // ---- reading ----
 
     private fun read(app: Context, l: Line) {
+        try {
+            readLoop(app, l)
+        } catch (e: RuntimeException) {
+            // What the server sent is not trusted to be well formed (security audit
+            // 2026-12-05, M4): whatever it breaks here closes this line, and never
+            // leaves the thread, where Android would end the keyboard's process.
+            Log.i("DeskIT", "relay: a message broke the read (${e.javaClass.simpleName})")
+            close(l, "a bad message")
+        }
+        l.failed = true
+    }
+
+    private fun readLoop(app: Context, l: Line) {
         var beat = SystemClock.elapsedRealtime()
         while (true) {
             val text = l.ws.next(1000)
@@ -245,7 +258,6 @@ object Relay {
                 RelayWire.Heard.Other -> {}
             }
         }
-        l.failed = true
     }
 
     /** One piece of another device's. Only what is this phone's is opened. */

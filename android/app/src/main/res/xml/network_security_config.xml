@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- HTTPS everywhere, as before, with one exception: 10.0.2.2 is the
-     Android emulator's name for the machine it runs on, and a fake PC
-     on that address during a check has no certificate. No real phone
-     ever reaches this address. -->
+<!-- HTTPS everywhere, with no exception: this is the release build's file.
+     The emulator's 10.0.2.2, where the fakes of dev/android answer in plain
+     HTTP, is let through in src/debug/res/xml's file of the same name, which
+     replaces this one in a debug build only. It used to be here, on the
+     reasoning that no real phone ever reaches that address; but on a 10.x
+     home or office network it is an ordinary private address, and the pasted
+     line's bearer token would have gone to it in the clear (security audit
+     2026-12-05, M1). tests.py holds both files. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">10.0.2.2</domain>
-    </domain-config>
 </network-security-config>

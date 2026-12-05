@@ -41,6 +41,9 @@ class Ws private constructor(private val socket: Socket, private val input: Inpu
     private val writeLock = Any()
     private val random = java.security.SecureRandom()
 
+    /** A frame or a message the server should not have sent: [why] says which. */
+    class Refused(why: String) : IOException(why)
+
     companion object {
         const val MAX_FRAME = 4 * 1024 * 1024
         private const val GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -153,6 +156,16 @@ class Ws private constructor(private val socket: Socket, private val input: Inpu
         return buf
     }
 
+    /**
+     * What the server sends is not trusted to be well formed (security audit 2026-12-05,
+     * M4). A 64-bit length with its top bit set reads as a negative Long, which passed
+     * `n > MAX_FRAME`, and `ByteArray(-1)` threw NegativeArraySizeException: not an
+     * IOException, so it left this thread uncaught, and Android ends the whole process
+     * for that, the keyboard with it. And continuation frames piled up with no bound. So:
+     * a length outside 0..[MAX_FRAME] is refused before anything is allocated, a message
+     * in pieces is refused once its pieces pass [MAX_FRAME] together, and anything at all
+     * that goes wrong here closes the socket and says why; it never leaves the thread.
+     */
     private fun read() {
         val parts = ByteArrayOutputStream()
         try {
@@ -168,7 +181,10 @@ class Ws private constructor(private val socket: Socket, private val input: Inpu
                     val e = readFully(8); n = 0
                     for (b in e) n = (n shl 8) or (b.toLong() and 0xff)
                 }
-                if (n > MAX_FRAME) throw IOException("a websocket frame of $n bytes")
+                if (n < 0 || n > MAX_FRAME) throw Refused("a websocket frame of $n bytes")
+                if (opcode in 0x0..0x2 && parts.size().toLong() + n > MAX_FRAME) {
+                    throw Refused("a websocket message over $MAX_FRAME bytes")
+                }
                 val mask = if (masked) readFully(4) else null
                 val data = readFully(n.toInt())
                 if (mask != null) for (i in data.indices) data[i] = (data[i].toInt() xor mask[i and 3].toInt()).toByte()
@@ -186,7 +202,12 @@ class Ws private constructor(private val socket: Socket, private val input: Inpu
                     }
                 }
             }
+        } catch (e: Refused) {
+            if (!closed) why = e.message ?: "refused"
         } catch (e: IOException) {
+            if (!closed) why = e.javaClass.simpleName
+        } catch (e: Exception) {
+            // never out of this thread: an uncaught one ends the keyboard's process
             if (!closed) why = e.javaClass.simpleName
         } finally {
             closed = true

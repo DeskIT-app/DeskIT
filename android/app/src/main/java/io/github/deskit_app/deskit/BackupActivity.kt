@@ -21,6 +21,9 @@ import kotlin.concurrent.thread
  *
  * Back leaves it unanswered, and it comes again at the next open of Home: nothing is
  * sent before Done.
+ *
+ * It comes once more when the words change after a yes ([Backup.askAgain]): since
+ * 2026-12-05 they carry Gemini's free-tier terms (security audit, P4).
  */
 class BackupActivity : Activity() {
 
@@ -93,6 +96,7 @@ class BackupActivity : Activity() {
             }, 18))
             addView(below(body(getString(R.string.backup_once_line, using())), 12))
             addView(below(body(getString(R.string.backup_price, using()), Skin.MUTED, 14f), 10))
+            addView(below(body(getString(R.string.backup_gemini_terms), Skin.MUTED, 14f), 6))
             if (CloudKeys.provider(this@BackupActivity) == null) {
                 addView(below(body(getString(R.string.backup_no_key_yet), Skin.AMBER, 14f), 10))
                 addView(Skin.link(this@BackupActivity, getString(R.string.add_a_key)) {
@@ -113,7 +117,7 @@ class BackupActivity : Activity() {
     /** The yes, to the words on this screen, or the switch left off: either way, answered. */
     private fun done() {
         val words = getString(R.string.backup_once_line, using()) + " " +
-            getString(R.string.backup_price, using())
+            getString(R.string.backup_price, using()) + " " + getString(R.string.backup_gemini_terms)
         Backup.answer(this, on, words)
         finish()
     }

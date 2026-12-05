@@ -385,6 +385,9 @@ def flow_other_doors():
         drive.shell("am", "start", "-a", "android.intent.action.PROCESS_TEXT", "-t", "text/plain",
                     "--es", "android.intent.extra.PROCESS_TEXT", "fragile",
                     "-n", f"{PKG}/.LookupActivity")
+        check("the box sends nothing before its tap", drive.wait("^Look up$", 15) is not None
+              and drive.find("looked-up") is None)
+        drive.tap("^Look up$")
         check("Lookup too", drive.wait("looked-up", 15) is not None)
     finally:
         acct._door_pc.down()
@@ -767,6 +770,9 @@ def flow_old_road():
         drive.shell("am", "start", "-a", "android.intent.action.PROCESS_TEXT", "-t", "text/plain",
                     "--es", "android.intent.extra.PROCESS_TEXT", "fragile",
                     "-n", f"{PKG}/.LookupActivity")
+        check("the box sends nothing before its tap", drive.wait("^Look up$", 15) is not None
+              and drive.find("looked-up") is None)
+        drive.tap("^Look up$")
         check("Lookup too", drive.wait("looked-up", 15) is not None)
         fa.back()
         field()

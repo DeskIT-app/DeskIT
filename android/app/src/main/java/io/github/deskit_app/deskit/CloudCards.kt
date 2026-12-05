@@ -73,7 +73,8 @@ class CloudCards(private val a: Activity) {
     private fun using(): String = (CloudKeys.provider(a) ?: Cloud.Provider.GROQ).label
 
     /** The words the yes is given to: the one-time screen's, with the provider in them. */
-    fun yesWords(): String = s(R.string.backup_once_line, using()) + " " + s(R.string.backup_price, using())
+    fun yesWords(): String = s(R.string.backup_once_line, using()) + " " + s(R.string.backup_price, using()) +
+        " " + s(R.string.backup_gemini_terms)
 
     // ---- reading ----
 
@@ -146,6 +147,8 @@ class CloudCards(private val a: Activity) {
             })
         })
         addView(below(body(s(R.string.backup_help, using()), Skin.DIM, 14f), 8))
+        // the switch here is a yes too (Backup.setSwitch): the same terms beside it
+        addView(below(body(s(R.string.backup_gemini_terms), Skin.MUTED, 13f), 6))
         if (Backup.active(a) && CloudKeys.provider(a) == null) {
             addView(below(body(s(R.string.backup_no_key), Skin.AMBER, 14f), 6))
         }
