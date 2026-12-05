@@ -7,11 +7,24 @@
 # says so and stops. The first submission is by hand (wingetcreate new,
 # packaging/winget/ holds the manifests to read once); this carries them
 # forward per release.
+#
+# Audit 2026-12-05 (C6, C7/D11): no GITHUB_TOKEN rights at all; the
+# release's fields reach the scripts through env, never spliced into them;
+# and wingetcreate is one exact release checked against the SHA-256 GitHub
+# lists for that asset (and the .txt Microsoft publishes beside it), never
+# "latest". To move it: the new tag's wingetcreate.exe digest from
+# `gh api repos/microsoft/winget-create/releases/tags/<tag>`.
 name: winget
 
 on:
   release:
     types: [published]
+
+permissions: {}
+
+env:
+  WINGETCREATE_URL: "https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe"
+  WINGETCREATE_SHA256: "63d980ba79e97042395bd6eb5992c2db9e01e9e7a8a22958a95c288f27310413"
 
 jobs:
   submit:
@@ -22,10 +35,13 @@ jobs:
       - name: The installer's URL
         id: asset
         shell: pwsh
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          REPO: ${{ github.repository }}
         run: |
-          $version = "${{ github.event.release.tag_name }}".TrimStart("v")
-          $asset = "${{ github.event.release.assets[0].browser_download_url }}"
-          $url = "https://github.com/${{ github.repository }}/releases/download/v$version/DeskIT-Setup-$version.exe"
+          if ($env:TAG -notmatch '^v(\d+\.\d+\.\d+)$') { throw "'$env:TAG' is not a release tag vX.Y.Z" }
+          $version = $Matches[1]
+          $url = "https://github.com/$env:REPO/releases/download/v$version/DeskIT-Setup-$version.exe"
           "version=$version" >> $env:GITHUB_OUTPUT
           "url=$url" >> $env:GITHUB_OUTPUT
           Write-Host "DeskIT $version at $url"
@@ -34,10 +50,15 @@ jobs:
         shell: pwsh
         env:
           WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          INSTALLER_URL: ${{ steps.asset.outputs.url }}
+          VERSION: ${{ steps.asset.outputs.version }}
         run: |
           if (-not $env:WINGET_TOKEN) { Write-Warning "WINGET_TOKEN is not set: no winget PR. Run wingetcreate update by hand (10.6)."; exit 0 }
-          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
+          Invoke-WebRequest $env:WINGETCREATE_URL -OutFile wingetcreate.exe
+          $got = (Get-FileHash wingetcreate.exe -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $env:WINGETCREATE_SHA256) { throw "wingetcreate.exe is $got, not the pinned $env:WINGETCREATE_SHA256" }
           .\wingetcreate.exe update DeskIT.DeskIT `
-            --urls "${{ steps.asset.outputs.url }}|x64" `
-            --version "${{ steps.asset.outputs.version }}" `
+            --urls "$env:INSTALLER_URL|x64" `
+            --version $env:VERSION `
             --submit --token $env:WINGET_TOKEN
+          if ($LASTEXITCODE) { throw "wingetcreate update failed ($LASTEXITCODE)" }

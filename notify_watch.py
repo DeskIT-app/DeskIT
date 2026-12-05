@@ -377,10 +377,12 @@ def claude_window() -> tuple[int, str]:
 # the store
 # ---------------------------------------------------------------------------
 
-def private_folder(parent=None) -> Path | None:
+def private_folder(parent=None, prefix: str = FOLDER) -> Path | None:
     """A new folder under `parent` (the temp folder) that only this user
     — with SYSTEM and the administrators — can open, or None. Private
-    ctypes handles: argtypes on ctypes.windll leak into every module."""
+    ctypes handles: argtypes on ctypes.windll leak into every module.
+    `prefix` names whose it is (ask-the-screen's voice keeps its wav in
+    one too, visual_qa.Speaker, 2026-12-05 audit W2)."""
     from ctypes import wintypes as w
 
     advapi = ctypes.WinDLL("advapi32", use_last_error=True)
@@ -402,7 +404,7 @@ def private_folder(parent=None) -> Path | None:
         attrs = _SA(ctypes.sizeof(_SA), sd, False)
         base = Path(parent) if parent is not None else Path(tempfile.gettempdir())
         for _ in range(8):
-            folder = base / f"{FOLDER}{os.getpid()}-{os.urandom(4).hex()}"
+            folder = base / f"{prefix}{os.getpid()}-{os.urandom(4).hex()}"
             if k32.CreateDirectoryW(str(folder), ctypes.byref(attrs)):
                 return folder
         return None

@@ -19,8 +19,20 @@ those differences are the whole reason this module exists:
   after` is two whole sentences that differ in two words. What the eye
   wants is the two words.
 
-Nothing here writes. The log is the record; this is a reader, and a
-malformed line is skipped rather than repaired.
+Nothing here writes a line of the record — it says how one is WRITTEN
+(`one_line`, `LineFormatter`) and reads it back. A malformed line is
+skipped rather than repaired.
+
+**One event, one physical line (2026-12-05 audit, I1).** Until then a
+message was written raw, line breaks and all, and the reader took any line
+that starts with a stamp for a new record: a lookup answer, a translation
+or a repair reply — a model's text — carrying a line break and a stamp of
+its own forged a dictation or a learned pair on the Said page, and the
+account sync carried it, sealed, to every other PC. Now a message with a
+line break is written as ONE line whose stamp is followed by ``\\|``
+instead of `` | ``, the message escaped (``\\\\``, ``\\n``, ``\\r``); every
+other line is byte for byte what it always was, and a line already in an
+old log — a raw continuation line included — reads exactly as before.
 """
 from __future__ import annotations
 
@@ -41,7 +53,51 @@ LOG = paths.TRANSCRIPTS_LOG
 # row shows them, but the event keeps them: they are what tells two
 # second-reading verdicts accepted in the same second apart when the
 # account sync keys a row by its time (sync.history_rows, 2026-09-20).
-STAMP = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),(\d{3}) \| (.*)$")
+#
+# The separator is " | " on every line, or " \| " on a line whose message
+# held a line break and was written escaped (one_line). Nothing before
+# 2026-12-05 wrote the second, so an old line can never read as escaped.
+STAMP = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),(\d{3}) (\\?\|) (.*)$")
+#: The separator of an escaped line (one_line).
+ESCAPED = "\\|"
+_ESCAPES = {"\\": "\\", "n": "\n", "r": "\r"}
+_ESCAPE = re.compile(r"\\(.)", re.S)
+
+
+def one_line(stamp: str, message: str) -> str:
+    """The line `message` is written as, after its `stamp`: as it is when
+    it holds no line break, which is every line the app wrote before
+    2026-12-05 and nearly every line since; escaped and marked (``ESCAPED``)
+    when it does, so no text inside a record can ever start a line — and
+    so a record of its own. `read_escaped` is the way back."""
+    if "\n" not in message and "\r" not in message:
+        return f"{stamp} | {message}"
+    body = message.replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n")
+    return f"{stamp} {ESCAPED} {body}"
+
+
+def read_escaped(body: str) -> str:
+    """The message of an escaped line, exactly as it was handed in."""
+    return _ESCAPE.sub(lambda m: _ESCAPES.get(m.group(1), m.group(0)), body)
+
+
+class LineFormatter(logging.Formatter):
+    """transcripts.log's formatter — the same ``%(asctime)s | %(message)s``
+    it always had, with every message on ONE line (one_line). An exception's
+    or a stack's lines are part of the message they came with."""
+
+    def __init__(self) -> None:
+        super().__init__("%(asctime)s | %(message)s")
+
+    def format(self, record: logging.LogRecord) -> str:
+        message = record.getMessage()
+        if record.exc_info and not record.exc_text:
+            record.exc_text = self.formatException(record.exc_info)
+        if record.exc_text:
+            message = f"{message}\n{record.exc_text}"
+        if record.stack_info:
+            message = f"{message}\n{self.formatStack(record.stack_info)}"
+        return one_line(self.formatTime(record, self.datefmt), message)
 
 # kind -> (what to call it, which glyph, which colour name in ui.py)
 KINDS: dict[str, tuple[str, str, str]] = {
@@ -136,16 +192,20 @@ def _records(path: Path) -> list[tuple[datetime, list[str]]]:
     """Split one file into stamped records, oldest first.
 
     A line that does not start with a timestamp is a continuation of the
-    one before it: a dictation containing a newline is written raw, and
-    treating its second line as its own record would put half a sentence
-    in the list with the wrong time on it.
+    one before it: until 2026-12-05 a dictation containing a newline was
+    written raw, and treating its second line as its own record would put
+    half a sentence in the list with the wrong time on it. Since then such
+    a record is one escaped line (one_line), read back here. Lines are
+    split on line breaks ONLY — not str.splitlines(), which also breaks at
+    U+2028, NEL, a form feed and four more, and so let a text carrying one
+    of those start a "line" of its own.
     """
     out: list[tuple[datetime, list[str]]] = []
     try:
         raw = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return out
-    for line in raw.splitlines():
+    for line in raw.split("\n"):
         match = STAMP.match(line)
         if not match:
             if out and line.strip():
@@ -156,7 +216,10 @@ def _records(path: Path) -> list[tuple[datetime, list[str]]]:
         except ValueError:
             continue
         when = when.replace(microsecond=int(match.group(2)) * 1000)
-        out.append((when, match.group(3).split(" | ")))
+        body = match.group(4)
+        if match.group(3) == ESCAPED:
+            body = read_escaped(body)
+        out.append((when, body.split(" | ")))
     return out
 
 
@@ -377,25 +440,33 @@ def prune(days: int, now: datetime | None = None) -> tuple[int, int]:
     A line is counted only once the file it was in no longer holds it:
     the count is what app.log reports as done, and it used to be
     counted before a replace that could fail. A replace that fails
-    takes its .tmp with it — that file is a second copy of the text."""
+    takes its .tmp with it — that file is a second copy of the text.
+
+    A record's continuation lines (an old log's raw line breaks) go with
+    it: they used to stay behind, words older than keep_days with no
+    stamp to age them by. Lines are cut at line breaks only, as
+    _records reads them."""
     now = now or datetime.now()
     cutoff = now.timestamp() - days * 86400
     dropped = removed = 0
     for path in files():
         try:
-            lines = path.read_text("utf-8", errors="replace").splitlines(keepends=True)
+            text = path.read_text("utf-8", errors="replace")
         except OSError:
             continue
+        lines = re.findall(r"[^\n]*\n|[^\n]+$", text)
         kept = []
+        dropping = False
         for line in lines:
-            match = STAMP.match(line)
+            match = STAMP.match(line.rstrip("\n"))
             if match:
                 try:
                     when = datetime.strptime(match.group(1), "%Y-%m-%d %H:%M:%S").timestamp()
                 except ValueError:
                     when = None
-                if when is not None and when < cutoff:
-                    continue
+                dropping = when is not None and when < cutoff
+            if dropping:
+                continue
             kept.append(line)
         if len(kept) == len(lines):
             continue

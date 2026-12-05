@@ -488,7 +488,15 @@ exactly what classic did.
   `transcripts.log` (`OK`, `POLISHED`, `LEARNED`, `STUDIED`, `REVIEW`…),
   which `[history] keep_days` prunes on a stranger's copy and NEVER on
   this checkout (`paths.OWNER_DATA`). Anything that leaves in a report
-  goes through `redact.redact` / `redact.walk`.
+  goes through `redact.redact` / `redact.walk`. One event is ONE physical
+  line there since 2026-12-05 (audit I1): a message holding a line break
+  is written escaped, its stamp followed by ` \| ` instead of ` | `
+  (`history.one_line`, `history.LineFormatter`); a script that reads the
+  file itself reads it through `history._records`, or `\n` is text to it.
+  A model's reply never brings a line break, tab, control or invisible
+  mark the text did not have (`cleanup.no_new_marks`, at the gate of
+  polish, punctuate and translate — L1), and a Windows tool is started by
+  its full path (`paths.system_tool` / `powershell` / `nvidia_smi`, W4).
 - The app runs windowless under `pythonw.exe`, single instance enforced by
   a named mutex (`singleton.py`); status in `app.log`, everything ever
   dictated in `transcripts.log`. Both logs are plaintext and private.

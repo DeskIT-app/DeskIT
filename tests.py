@@ -4564,6 +4564,114 @@ def test_english_model_gets_no_hebrew_prompt() -> None:
     assert seen["en"] is None, seen
 
 
+def _second_look_rig(en_words, he_words, en_lp=-1.3, he_lp=-0.4,
+                     he_fails=False):
+    """A transcriber over two stand-in models whose decodes are one segment
+    of timed words (word, start, end, p), the detector saying English at
+    0.835 — the 2026-12-05 16:05 recording's own reading — and the hotword
+    prompt holding the term the general model copied."""
+    from transcribers.local_whisper import LocalWhisperTranscriber
+
+    calls = []
+
+    class Word:
+        def __init__(self, word, start, end, probability):
+            self.word, self.start, self.end = word, start, end
+            self.probability = probability
+
+    class Seg:
+        def __init__(self, words, lp):
+            self.words = [Word(*w) for w in words]
+            self.text = "".join(w[0] for w in words)
+            self.avg_logprob = lp
+
+    class FakeModel:
+        def __init__(self, tag, words, lp):
+            self.tag, self.words, self.lp = tag, words, lp
+
+        def transcribe(self, audio, **kw):
+            calls.append((self.tag, kw.get("language"), kw.get("hotwords")))
+            if self.tag == "he" and he_fails:
+                raise RuntimeError("cuda hiccup")
+            return [Seg(self.words, self.lp)], None
+
+        def detect_language(self, audio=None, vad_filter=False):
+            calls.append(("detect",))
+            return "en", 0.835, []
+
+    t = LocalWhisperTranscriber.__new__(LocalWhisperTranscriber)
+    t._model = FakeModel("he", he_words, he_lp)
+    t._english = FakeModel("en", en_words, en_lp)
+    t._language, t._english_threshold = "he", 0.8
+    t._cleanup, t._fillers = False, ()
+    t._initial_prompt = None
+    t._guards, t._boilerplate = {}, ()
+    t._hotwords = lambda: "1.0.8"
+    return t, calls
+
+
+# The installed 1.0.10's 16:05 paste, as the live models decoded it again:
+# the general model copied the hotword at 0.00-0.17, the Hebrew model heard
+# the question at 0.99.
+_COPIED_TERM = [("1", 0.56, 0.98, 0.0), (".0", 0.98, 1.16, 0.03),
+                (".8", 1.16, 1.26, 0.166)]
+_HEBREW_QUESTION = [(" שלום", 0.56, 1.02, 0.991), (" לכולם?", 1.02, 1.36, 0.998)]
+
+
+def test_an_english_route_the_general_model_doubts_goes_to_hebrew() -> None:
+    """2026-12-05: a two-word Hebrew question (2.8 s) was detected English at 0.835, the
+    general model wrote the learned term "1.0.8" at p 0.00-0.17, and that
+    was pasted. The detector's English is now looked at once more: words
+    the general model doubts (EN_DOUBT_P) send the recording to the Hebrew
+    model too, and its surer words are kept. Through the release
+    (transcribe) and through the rolling head, whose early "en" is the
+    detector's too."""
+    import types
+
+    t, calls = _second_look_rig(_COPIED_TERM, _HEBREW_QUESTION)
+    assert t.transcribe(RIFF) == "שלום לכולם?"
+    assert [c[0] for c in calls] == ["detect", "en", "he"], calls
+    assert calls[2] == ("he", "he", "1.0.8"), calls   # the live settings
+
+    t, calls = _second_look_rig(_COPIED_TERM, _HEBREW_QUESTION)
+    head = types.SimpleNamespace(language="en", windows=[], end_s=0.0)
+    assert t.transcribe_with_head(RIFF, head) == "שלום לכולם?"
+    assert [c[0] for c in calls] == ["en", "he"], calls
+
+
+def test_an_english_route_stays_english_when_it_should() -> None:
+    """What the second look must never take: English the general model is
+    sure of (the Hebrew model is not even asked — every real English
+    recording measured averaged 0.65 or more), English it doubts that the
+    Hebrew model doubts as much, the English KEY (his explicit choice, at
+    the release and through the head), and a Hebrew decode that fails."""
+    import types
+
+    sure = [(" So", 0.0, 0.2, 0.97), (" have", 0.2, 0.4, 0.95),
+            (" you", 0.4, 0.5, 0.99), (" finished?", 0.5, 1.0, 0.9)]
+    t, calls = _second_look_rig(sure, _HEBREW_QUESTION)
+    assert t.transcribe(RIFF) == "So have you finished?"
+    assert "he" not in [c[0] for c in calls], calls
+
+    unsure = [(" moment", 0.56, 1.14, 0.35), (" of", 1.14, 1.36, 0.45)]
+    as_unsure = [(" מומנט", 0.56, 1.14, 0.5), (" אוף", 1.14, 1.36, 0.55)]
+    t, calls = _second_look_rig(unsure, as_unsure)
+    assert t.transcribe(RIFF) == "moment of"           # 0.53 is not 0.2 surer
+    assert [c[0] for c in calls] == ["detect", "en", "he"], calls
+
+    t, calls = _second_look_rig(_COPIED_TERM, _HEBREW_QUESTION)
+    assert t.transcribe(RIFF, language="en") == "1.0.8"
+    assert [c[0] for c in calls] == ["en"], calls
+    t, calls = _second_look_rig(_COPIED_TERM, _HEBREW_QUESTION)
+    head = types.SimpleNamespace(language="en", windows=[], end_s=0.0)
+    assert t.transcribe_with_head(RIFF, head, language="en") == "1.0.8"
+    assert [c[0] for c in calls] == ["en"], calls
+
+    t, calls = _second_look_rig(_COPIED_TERM, _HEBREW_QUESTION,
+                                he_fails=True)
+    assert t.transcribe(RIFF) == "1.0.8"
+
+
 VK_F9 = 0x78
 
 
@@ -13852,6 +13960,56 @@ def test_prefer_ollama_reverses_the_backend_order() -> None:
         assert first.name == expected, (prefer, first.name)
 
 
+def test_a_model_reply_brings_no_line_break_or_hidden_mark_to_the_paste() -> None:
+    """L1 (2026-12-05 audit): the repair pass, the punctuation pass and the
+    translation compare WORDS, so a reply could add a line break — Enter,
+    when it is pasted into a console, so half a dictated command ran — a
+    tab, a control character or a bidi override, and it was pasted. Now
+    every reply passes cleanup.no_new_marks at its module's own gate: a
+    mark the text did not have goes (a spacing one becomes one space
+    between words), a line break the text had stays. `&&` is text and
+    stays text, written where the person can see it — with no line break
+    after it nothing runs."""
+    import cleanup
+    import polish as polish_mod
+    import translate as translate_mod
+
+    f = cleanup.no_new_marks
+    assert f("run the tests now and tell me", "run the tests now\nand tell me.") == \
+        "run the tests now and tell me."
+    assert f("git status and push", "git status\r\n&& push\n") == "git status && push"
+    assert f("a b", "a\tb") == "a b" and f("a b", "a\x1b[2Jb") == "a [2Jb"
+    assert f("hello world", "\u200fhello\u202e world\u2066\u200b") == "hello world"
+    assert f("one two", "one\u2028two\x85") == "one two"
+    assert f("first\nsecond", "first.\n\nsecond.") == "first.\nsecond.", \
+        "the text's own line break stays, and only as many as it had"
+    assert f("\u200fשלום", "\u200fשלום.") == "\u200fשלום.", "a mark the text had stays"
+    assert f("", "") == "" and f("x", "x") == "x"
+
+    # The punctuation pass (is_safe compares letters only).
+    p = _punctuator(_FakePunctuateBackend("groq", "git status;\nand then push it.\r\n"))
+    assert p.punctuate("git status and then push it") == \
+        ("git status; and then push it.", "groq")
+    p = _punctuator(_FakePunctuateBackend("groq", "שורה ראשונה.\n\nשורה\u202e שנייה."))
+    assert p.punctuate("שורה ראשונה\nשורה שנייה")[0] == "שורה ראשונה.\nשורה שנייה."
+
+    # The repair pass (_is_safe and _keep_what_was_said compare words).
+    cfg = config_mod.load(Path(__file__).resolve().parent / "defaults.toml")
+    cfg = dataclasses.replace(cfg, polish=config_mod.PolishConfig(
+        when="always", min_chars=1, max_wait_s=5))
+    said = "תריץ את הבדיקות ותגיד לי מה נכשל"
+    pol = polish_mod.Polisher(cfg, _tmp_vocab())
+    pol._backends = lambda *_a: iter([_FakePunctuateBackend(
+        "ollama", "תריץ את הבדיקות\nותגיד לי\u200f מה נכשל.\n")])
+    assert pol.polish(said) == ("תריץ את הבדיקות ותגיד לי מה נכשל.", "ollama")
+
+    # The translation (new words, never a new line break or mark).
+    tr = translate_mod.Translator(cfg)
+    tr._ranked = lambda: ["ollama"]
+    tr._local_backend = lambda: _FakePunctuateBackend("ollama", "do git status\n&& push\u2066")
+    assert tr.translate("תעשה גיט סטטוס ופוש") == ("do git status && push", "ollama")
+
+
 def _punctuate_app(tmp, fake_injector, reply):
     """An app whose punctuator is a fixed answer — the paste DECISIONS are
     what these tests are about, not the model."""
@@ -19611,16 +19769,112 @@ def test_tts_command_names_voice_and_never_flashes_a_console() -> None:
     """The PowerShell subprocess is where a console window would flash —
     CREATE_NO_WINDOW (0x08000000) is load-bearing, this repo froze a
     dashboard once without it."""
+    import base64
+    import json
+
     import visual_qa as vq
 
-    args = vq.Speaker._powershell_args("speak.ps1", "a.wav", "a.txt",
-                                        "Microsoft Asaf")
-    assert args[0] == "powershell" and "-NoProfile" in args
-    assert "-File" in args
-    assert args[args.index("-voice") + 1] == "Microsoft Asaf"
-    assert args[args.index("-textfile") + 1] == "a.txt", \
-        "the question text travels by UTF-8 file, not the command line"
+    args = vq.Speaker._powershell_args()
+    assert args[0] == paths.powershell() and os.path.isabs(args[0]), args[0]
+    assert "-NoProfile" in args and "-NonInteractive" in args
+    code = base64.b64decode(args[args.index("-EncodedCommand") + 1]).decode("utf-16-le")
+    assert code == vq._TTS_PS, "the script travels as -EncodedCommand"
+    job = json.loads(vq.Speaker._job("a.wav", "שלום", "Microsoft Asaf"))
+    assert job == {"out": "a.wav", "voice": "Microsoft Asaf", "text": "שלום"}, \
+        "the words travel on stdin as data, never on the command line"
+    assert vq.Speaker._job("a.wav", "שלום", "x").isascii(), "no code page can touch it"
     assert vq.Speaker.CREATE_NO_WINDOW == 0x08000000
+
+
+def test_the_voice_runs_no_script_from_the_temp_folder() -> None:
+    """W2 (2026-12-05 audit): ask-the-screen's voice wrote speak.ps1 into a
+    mkdtemp folder — whose ACL on Python 3.11 is the temp folder's, and on
+    the owner's PC that lets a sandbox group write it — and ran it with
+    -ExecutionPolicy Bypass -File, writing it only when it was not there
+    yet, so a planted one ran as him on the next spoken answer. Now: no
+    file of the script anywhere (a speak.ps1 planted in the temp folder is
+    never named), no -File and no Bypass, the words on stdin, and the wav
+    in a folder only this user can open, gone with shutdown. The real
+    synthesis is not run here (it would speak); PowerShell is a stand-in
+    that writes down what it was handed."""
+    import re
+    import subprocess
+
+    import visual_qa as vq
+
+    calls = []
+
+    class _Proc:
+        def __init__(self, args, **kw):
+            calls.append((args, kw))
+            self.returncode = 0
+
+        def communicate(self, data=None, timeout=None):
+            import wave
+            calls[-1] = calls[-1] + (data,)
+            with wave.open(json.loads(data)["out"], "wb") as w:     # 10 ms of quiet
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(16000)
+                w.writeframes(b"\0\0" * 160)
+            return b"", b""
+
+        def kill(self):
+            pass
+
+    done = threading.Event()
+    with tempfile.TemporaryDirectory() as d, _patched(tempfile, "tempdir", d), \
+            _patched(subprocess, "Popen", _Proc):
+        planted = Path(d) / "speak.ps1"
+        planted.write_text("Write-Output 'planted'", "utf-8")
+        sp = vq.Speaker("Microsoft Asaf")
+        assert sp._dir is None, "a card that never speaks makes no folder"
+        import winsound
+        with _patched(winsound, "PlaySound", lambda *a, **k: None):
+            sp.speak("תשובה", on_done=done.set)
+            assert done.wait(10), "the worker never finished"
+        args, kw, data = calls[-1]
+        assert "-File" not in args and "Bypass" not in args, args
+        assert not any(str(a).lower().endswith(".ps1") for a in args), args
+        assert all("תשובה" not in str(a) for a in args), "the words are not on the command line"
+        assert kw.get("stdin") == subprocess.PIPE and kw.get("creationflags") == 0x08000000
+        job = json.loads(data)
+        folder = Path(sp._dir)
+        assert job["text"] == "תשובה" and Path(job["out"]).parent == folder, job
+        assert folder.parent == Path(d) and folder.name.startswith(vq.Speaker.FOLDER), folder
+        sddl = _dacl_of(folder)
+        assert sddl.startswith("D:P"), sddl
+        assert set(re.findall(r"\(A;[^;]*;[^;]*;;;([^)]+)\)", sddl)) == {"SY", "BA", "OW"}, sddl
+        assert list(folder.glob("*.ps1")) == [] and planted.read_text("utf-8") == \
+            "Write-Output 'planted'", "nothing was written over or beside the planted file"
+        sp.shutdown()
+        assert not folder.exists(), "the folder went with the card"
+
+
+def test_windows_tools_are_started_by_their_full_path() -> None:
+    """W4 (2026-12-05 audit): a bare "powershell" / "powercfg" / "tasklist"
+    / "nvidia-smi" / "explorer" / "cmd.exe" / "taskkill" is looked for in
+    the folder of the exe that runs us and in the current directory before
+    System32, so a program of that name there would run instead. Every one
+    is named by its full path (paths.system_tool / powershell / nvidia_smi /
+    windows_tool), and no product module names one bare."""
+    system = Path(paths.system_tool())
+    assert system.is_absolute() and system.name.lower() == "system32", system
+    for tool in ("powercfg.exe", "tasklist.exe", "cmd.exe", "taskkill.exe"):
+        path = Path(paths.system_tool(tool))
+        assert path.parent == system and path.is_file(), path
+    ps = Path(paths.powershell())
+    assert ps.is_file() and ps.parts[-3:] == ("WindowsPowerShell", "v1.0", "powershell.exe"), ps
+    explorer = Path(paths.windows_tool("explorer.exe"))
+    assert explorer.is_file() and explorer.parent == system.parent, explorer
+    assert os.path.isabs(paths.nvidia_smi()) and paths.nvidia_smi().endswith("nvidia-smi.exe")
+    bare = re.compile(r"""\[\s*["'](powershell|powercfg|tasklist|nvidia-smi|explorer|cmd|"""
+                      r"""taskkill|netsh|schtasks|reg|icacls|wscript)(\.exe)?["']""", re.I)
+    for src in sorted(REPO.glob("*.py")):
+        if src.name in ("tests.py", "tests_quiet.py"):
+            continue
+        for n, line in enumerate(src.read_text("utf-8").splitlines(), 1):
+            assert not bare.search(line), f"{src.name}:{n} starts a Windows tool by a bare name"
 
 
 def test_tiny_warmup_image_is_a_real_png_and_needs_no_pillow() -> None:
@@ -46727,8 +46981,12 @@ def test_release_workflow_has_every_step():
         page = (REPO / "docs" / lang / "06-phone.md").read_text("utf-8")
         assert "{#installing-the-keyboard}" in page, lang
     assert "contents: write" in by["release"] and "pip install" not in by["release"]
-    # pip: exact versions only, in the stage job
-    assert "pip-licenses==" in yml and "pip install --upgrade" not in yml
+    # pip: exact versions only, in the stage job, each file by its hash
+    # (audit 2026-12-05, C4/D4: the notice tools came by version alone)
+    assert "pip install --upgrade" not in yml
+    assert "--require-hashes --no-deps --only-binary=:all: -r packaging/build-tools.lock" in by["stage"]
+    tools = (REPO / "packaging" / "build-tools.lock").read_text("utf-8")
+    assert "\npip-licenses==" in tools and "\nprettytable==" in tools and "\nwcwidth==" in tools
     sb = (REPO / "packaging" / "make_sbom.py").read_text("utf-8")
     assert "CycloneDX" in sb and "importlib" in sb
     winget = (REPO / ".github" / "workflows" / "winget.yml").read_text("utf-8")
@@ -46783,6 +47041,119 @@ def test_every_third_party_action_is_pinned_to_a_commit():
     ci = (wf / "ci.yml").read_text("utf-8")
     assert ci.count("github.event.pull_request.head.repo.full_name != github.repository") == 2
     assert "push:" in ci and "pull_request:" in ci
+
+
+def test_the_workflows_run_nothing_unpinned_and_splice_no_ref_into_a_script():
+    """The 2026-12-05 security audit's CI items, held: every workflow says
+    its own token rights (C6) and no checkout leaves the token in
+    .git/config; a ref, a tag or an input reaches a script through env and
+    never as text spliced into it (C6); the build's tools come by hash —
+    pip from requirements.lock's own lines, the notice tools from
+    packaging/build-tools.lock, no unpinned choco fallback, the token for
+    SignPath on two steps only (C4/D4/D11); the runner's Tcl/Tk tree is
+    held to a pinned digest and the PSF's signature (D9); only a tag is
+    attested and the notes verify against the tag and the workflow (C5);
+    ci.yml's requests is hashed (C8/D5); wingetcreate is one release by its
+    SHA-256 (C7); and the shipped Python set is audited weekly by a pinned
+    osv-scanner with an ignore list whose every entry has a reason and an
+    end date (C9/D6/D8)."""
+    import tomllib
+    import yaml
+
+    gh = REPO / ".github"
+    wf = gh / "workflows"
+    spliced = ("github.ref_name", "github.head_ref", "github.event.release.tag_name",
+               "github.event.release.assets", "inputs.tag", "github.event.pull_request.title")
+    for f in sorted(wf.glob("*.yml")):
+        text = f.read_text("utf-8")
+        assert re.search(r"^permissions:", text, re.M), f"{f.name} leaves its token to the repo default"
+        doc = yaml.safe_load(text)
+        for job_name, job in doc["jobs"].items():
+            for step in job.get("steps", []):
+                if str(step.get("uses", "")).startswith("actions/checkout@"):
+                    assert (step.get("with") or {}).get("persist-credentials") is False, \
+                        f"{f.name}:{job_name} keeps the token in .git/config"
+                run = step.get("run", "")
+                for expr in spliced:
+                    assert not re.search(r"\$\{\{[^}]*" + re.escape(expr), run), \
+                        f"{f.name}:{job_name}:{step.get('name')} splices {expr} into its script"
+    # pages: the right to publish is the deploy job's alone
+    pages = yaml.safe_load((wf / "pages.yml").read_text("utf-8"))
+    assert pages["permissions"] == {"contents": "read"}, pages["permissions"]
+    assert pages["jobs"]["build"]["permissions"] == {"contents": "read", "pages": "read"}
+    assert pages["jobs"]["deploy"]["permissions"] == {"contents": "read", "pages": "write", "id-token": "write"}
+    # release.yml: tools by hash, no fallback, SignPath on two steps, Tk pinned
+    rel_text = (wf / "release.yml").read_text("utf-8")
+    rel = yaml.safe_load(rel_text)
+    stage = rel["jobs"]["stage"]
+    assert "env" not in stage or "SIGNPATH_API_TOKEN" not in str(stage["env"]), "a secret at job level"
+    assert rel_text.count("secrets.SIGNPATH_API_TOKEN") == 2, "SignPath's token on more than its two steps"
+    assert "choco install" not in rel_text and "aka.ms/" not in rel_text
+    assert not re.search(r"pip install [^\n]*\bpip==", rel_text), "pip installed by version alone"
+    wheelhouse = next(s["run"] for s in stage["steps"] if s.get("name") == "Wheelhouse")
+    assert "requirements.lock" in wheelhouse and "--require-hashes --no-deps --only-binary=:all: -r $pipLock" in wheelhouse
+    lock = (REPO / "requirements.lock").read_text("utf-8")
+    pin = re.search(r"(?m)^pip==[^\n]*(\n[ \t]+--hash=sha256:[0-9a-f]{64}[^\n]*)+", lock)
+    assert pin and pin.group(0).count("--hash=") >= 1, "requirements.lock pins no pip with hashes"
+    for path in ("packaging/build-tools.lock", "dev/test-requirements.lock"):
+        body = (REPO / path).read_text("utf-8")
+        reqs = re.findall(r"(?m)^([A-Za-z0-9_.-]+)==(\S+) \\\n((?:[ \t]+--hash=sha256:[0-9a-f]{64}(?: \\)?\n)+)", body)
+        names = [r[0] for r in reqs]
+        assert names and len(names) == len(re.findall(r"(?m)^[A-Za-z0-9_.-]+==", body)), path
+        assert all(r[2].count("--hash=sha256:") >= 1 for r in reqs), path
+        if path.startswith("packaging"):
+            assert sorted(names) == ["pip-licenses", "prettytable", "wcwidth"], names
+        else:
+            assert sorted(names) == ["charset-normalizer", "requests", "urllib3"], names
+            for product in ("certifi", "idna"):   # the product's own pins, never a second one
+                assert f"\n{product}==" in lock and f"{product}==" not in body, product
+    tk = next(s["run"] for s in stage["steps"] if s.get("name") == "Tcl/Tk")
+    assert "Get-AuthenticodeSignature" in tk and "O=Python Software Foundation" in tk
+    assert "packaging/tk-tree.sha256" in tk and "[StringComparer]::Ordinal" in tk
+    assert re.fullmatch(r"[0-9a-f]{64}", (REPO / "packaging" / "tk-tree.sha256").read_text("utf-8").split()[0])
+    released = rel["jobs"]["release"]
+    for step in released["steps"]:
+        if "attest" in str(step.get("uses", "")):
+            assert "github.ref_type == 'tag'" in step["if"], step.get("name")
+    assert ("--source-ref refs/tags/v$version --cert-identity "
+            "https://github.com/$repo/.github/workflows/release.yml@refs/tags/v$version") in rel_text
+    staged = [s for s in stage["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@")
+              and "DeskIT-${{" in s["with"]["name"]]
+    assert staged and all(s["with"].get("retention-days") for s in staged)
+    # ci.yml: the suite's requests by hash, nothing installed by name alone
+    ci = (wf / "ci.yml").read_text("utf-8")
+    for line in ci.splitlines():
+        if re.search(r"\bpip install\b", line):
+            assert "--require-hashes --no-deps --only-binary=:all: -r" in line, line
+    assert "-r dev/test-requirements.lock" in ci
+    # winget: no rights, one wingetcreate release by its SHA-256
+    winget = (wf / "winget.yml").read_text("utf-8")
+    assert re.search(r"^permissions: \{\}$", winget, re.M) and "aka.ms" not in winget
+    assert re.search(r'WINGETCREATE_URL: "https://github\.com/microsoft/winget-create/releases/download/v[\d.]+/wingetcreate\.exe"', winget)
+    assert re.search(r'WINGETCREATE_SHA256: "[0-9a-f]{64}"', winget) and "Get-FileHash wingetcreate.exe" in winget
+    assert winget.index("WINGET_TOKEN is not set") < winget.index("Invoke-WebRequest"), "dormant first"
+    # the weekly audit of the shipped set
+    audit = (wf / "dependency-audit.yml").read_text("utf-8")
+    doc = yaml.safe_load(audit)
+    on = doc[True] if True in doc else doc["on"]      # YAML 1.1 reads `on:` as True
+    assert on["schedule"][0]["cron"] and set(on["pull_request"]["paths"]) == {"requirements.lock", "packs.lock"}
+    assert re.search(r'OSV_SCANNER_SHA256: "[0-9a-f]{64}"', audit) and "sha256sum -c -" in audit
+    for must in ("--config=.github/osv-scanner.toml", "requirements.txt:requirements.lock",
+                 "packs-requirements.txt", "requirements.txt:packaging/build-tools.lock"):
+        assert must in audit, must
+    ignores = tomllib.loads((gh / "osv-scanner.toml").read_text("utf-8"))["IgnoredVulns"]
+    assert ignores
+    import datetime
+    for entry in ignores:
+        assert re.fullmatch(r"(GHSA|PYSEC|CVE)-[\w-]+", entry["id"]), entry
+        assert len(entry.get("reason", "")) > 40, entry["id"]
+        assert isinstance(entry.get("effectiveUntil"), datetime.date), entry["id"]
+    assert not {"PYSEC-2026-4320", "GHSA-6q48-6c7w-9gw2"} & {e["id"] for e in ignores}, \
+        "certifi's compromised-root advisory is fixed by a bump, never accepted"
+    dependabot = (gh / "dependabot.yml").read_text("utf-8")
+    for eco in ('"github-actions"', '"npm"', '"gradle"'):
+        assert f"package-ecosystem: {eco}" in dependabot, eco
+    assert len(re.findall(r"(?m)^    cooldown:\n      default-days: \d+$", dependabot)) == 3
 
 
 def test_sbom_script_lists_the_staged_distributions():
@@ -49655,10 +50026,18 @@ def test_dictation_never_hands_faster_whisper_a_file():
     assert mn.index('packs_mod.activate("recording")') < mn.index("firstrun.run("), "the pack after the model"
     # every pip that reads the lock says --no-deps: the download and the
     # stage install in both builds, and release.yml's third — the runner's
-    # own Python before the guide check (dry run #1, 2026-09-18)
-    for name, pips in ((".github/workflows/release.yml", 3), ("packaging/build_local.ps1", 2)):
-        text = (REPO / name).read_text("utf-8")
-        assert text.count("--no-deps") == pips, f"{name}: the lock is installed with dependencies"
+    # own Python before the guide check (dry run #1, 2026-09-18). Since the
+    # 2026-12-05 audit (C4/D4) release.yml has two more, pip itself and the
+    # notice tools, and EVERY pip command there is hashed and dependency-free:
+    # a version alone is not a file.
+    text = (REPO / "packaging" / "build_local.ps1").read_text("utf-8")
+    assert text.count("--no-deps") == 2, "build_local.ps1: the lock is installed with dependencies"
+    rel = (REPO / ".github" / "workflows" / "release.yml").read_text("utf-8")
+    pips = [c for c in re.sub(r"`\n\s*", " ", rel).splitlines() if re.search(r"\bpip (install|download)\b", c)]
+    assert len(pips) == 5, pips
+    for cmd in pips:
+        assert "--no-deps" in cmd and "--require-hashes" in cmd and " -r " in cmd, cmd
+    assert rel.count("-r requirements.lock") == 3, "the lock is not read by all three"
     # CI proves the lock on every push: the same install as the build,
     # av the way packs.py fetches it, and pip's own word that the set is
     # closed (2026-09-18, after PR 26).
@@ -52015,7 +52394,8 @@ def test_autostart_in_the_store_package_is_the_startup_task():
                 _patched(autostart, "_spawn", lambda target, *a: target(*a)):
             assert autostart.apply(True) is True
             cmd, kw, script, want = calls[-1]
-            assert want == "on" and cmd[0] == "powershell.exe"
+            assert want == "on" and cmd[0] == paths.powershell(), cmd[0]
+            assert os.path.isabs(cmd[0]), "Windows PowerShell by its full path, never a bare name"
             assert kw["creationflags"] == autostart.CREATE_NO_WINDOW == 0x08000000
             assert f"GetAsync('{autostart.TASK_ID}')" in script and "RequestEnableAsync" in script
             assert '"' not in autostart._TASK_PS, "the script travels with no double quote"
@@ -52382,14 +52762,15 @@ def test_one_copy_answers_remove_open_and_start_the_right_things():
         assert onecopy.uninstall_self_then_open_store(site)
         assert onecopy.start_website_waiting(site, start=onecopy.start_outside)
     helper, waiting = started[-2], started[-1]
-    assert helper[:4] == ["cmd.exe", "/d", "/s", "/c"], helper
+    assert helper[:4] == [paths.system_tool("cmd.exe"), "/d", "/s", "/c"], helper
+    assert os.path.isabs(helper[0]), "cmd.exe by its full path, never a bare name"
     script = helper[4]
     assert script.index("ping -n 3") < script.index(f'"{site.uninstaller}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART') \
         < script.index(f'reg query "HKCU\\{onecopy.UNINSTALL_KEY}"') < script.index(f"explorer.exe {onecopy.STORE_LAUNCH}")
     assert waiting == [site.folder + r"\python\pythonw.exe", site.folder + r"\app\deskit.pyw",
                        onecopy.WAITING_FLAG]
     line = onecopy.command_line(helper)
-    assert line.startswith('cmd.exe /d /s /c "ping') and line.endswith('ping -n 2 127.0.0.1 >nul)"'), line
+    assert line.startswith(f'{paths.system_tool("cmd.exe")} /d /s /c "ping') and line.endswith('ping -n 2 127.0.0.1 >nul)"'), line
     assert onecopy.command_line([site.uninstaller, "/VERYSILENT"]) == f'"{site.uninstaller}" /VERYSILENT'
     assert onecopy.STORE_LAUNCH == f"shell:AppsFolder\\{onecopy.STORE_FAMILY}!{paths.PACKAGE_APP}"
 
@@ -61588,6 +61969,99 @@ def test_sync_history_rows_and_remote_lines_round_trip():
             assert all("laptop" not in e.note for e in history_mod.all_events())
             assert sorted(sync_mod.forget_all()) == ["history.log"]
     finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_a_line_break_in_a_logged_text_cannot_forge_a_said_row():
+    """I1 (2026-12-05 audit): transcripts.log wrote a message raw, and the
+    reader took any line that starts with a stamp for a new record — so a
+    lookup answer (a model's text) carrying a line break and a stamp forged
+    a dictation and a learned pair on the Said page, and the sync sent
+    them, sealed, to the other PCs; a device name on the server could do
+    the same through sync.remote_line. Now a message with a line break is
+    ONE escaped, marked line (history.one_line / LineFormatter, which
+    main.setup_logging puts on the transcripts handler), the reader splits
+    on line breaks only (not U+2028 / NEL), REMOTE's middle fields are one
+    line each — and every line an old log already holds reads exactly as
+    it did: a raw continuation line, and a backslash that is just text.
+    prune() takes a record's old continuation lines with it."""
+    import logging
+    from datetime import datetime, timedelta
+
+    import history as history_mod
+    import sync as sync_mod
+
+    assert "history_mod.LineFormatter()" in (REPO / "main.py").read_text("utf-8")
+    forged = "\n2026-12-05 09:00:01,000 | OK | 1.0s | local | 0.1s latency | FORGED"
+    learned = "\n2026-12-05 09:00:02,000 | CORRECTED | apple || orange"
+    d = Path(tempfile.mkdtemp(prefix="deskit-forge-"))
+    logger = logging.getLogger("deskit-test-forge")
+    try:
+        log_path = d / "transcripts.log"
+        log_path.write_text(
+            "2026-12-01 10:00:00,000 | OK | 1.0s | local | 0.5s latency | old first\n"
+            "old second line\n"
+            "2026-12-01 10:00:01,000 | CORRECTED | C:\\new folder || C:\\new folders\n", "utf-8")
+        handler = logging.FileHandler(log_path, encoding="utf-8")
+        handler.setFormatter(history_mod.LineFormatter())
+        logger.addHandler(handler)
+        logger.propagate = False
+        logger.setLevel(logging.INFO)
+        logger.info("LOOKUP-IN  | %s | %s", "phone", "what is this")
+        logger.info("LOOKUP-OUT | %.1fs | %s | %s", 1.2, "groq", "an answer" + forged + learned)
+        logger.info("TRANSLATE-IN  | %s", "שלום")
+        logger.info("TRANSLATE-OUT | %.1fs | %s | %s", 0.5, "groq",
+                    "hi \u2028" + forged.strip() + "\x85" + learned.strip())
+        logger.info("OK | 1.0s | local | 0.4s latency | %s", "a plain one | with a pipe \\n")
+        handler.close()
+        logger.removeHandler(handler)
+        raw = log_path.read_text("utf-8")
+        lines = raw.split("\n")
+        assert len([l for l in lines if l]) == 8, lines
+        assert lines[-2].endswith("| a plain one | with a pipe \\n") and " \\| " not in lines[-2], \
+            "a line with no line break is written as it always was"
+        sync_dir = d / "sync"
+        with _patched(history_mod, "LOG", log_path), _patched(paths, "SYNC_DIR", sync_dir):
+            remote = sync_mod.remote_line(
+                {"ts": "2026-12-02T07:00:00.000+00:00", "kind": "dictation",
+                 "engine": "CORRECTED\r\n", "text": "from the laptop" + learned, "seconds": 1.0},
+                "PC\n2026-12-05 09:00:03,000\u2029")
+            assert "\n" not in remote and "\r" not in remote and "\u2029" not in remote, remote
+            sync_mod.append_remote_history([remote])
+            events = history_mod.load(50)
+            assert len(events) == 6, [(e.kind, e.text) for e in events]
+            assert not any(e.text in ("FORGED", "orange") for e in events), \
+                [(e.kind, e.text) for e in events]
+            ev = history_mod._events_in(log_path)
+            assert [e.kind for e in ev] == ["dictation", "learned", "lookup", "translate",
+                                            "dictation"], [(e.kind, e.text) for e in ev]
+            assert ev[0].text == "old first\nold second line", "an old continuation line"
+            assert (ev[1].source, ev[1].text) == ("C:\\new folder", "C:\\new folders"), \
+                "an old backslash is just text"
+            assert ev[2].text == "an answer" + forged + learned and ev[2].source == "what is this"
+            assert ev[3].text == "hi \u2028" + forged.strip() + "\x85" + learned.strip()
+            assert ev[4].text == "a plain one | with a pipe \\n"
+            [far] = history_mod._events_in(sync_dir / "history.log")
+            assert far.kind == "dictation" and far.text == "from the laptop" + learned
+            assert far.note == "from PC 2026-12-05 09:00:03,000" and far.engine == "CORRECTED", \
+                (far.note, far.engine)
+
+            # prune: an old record goes with its continuation line, an old
+            # escaped line goes, a new one stays whole
+            now = datetime(2026, 12, 5, 12, 0, 0)
+            old = (now - timedelta(days=40)).strftime("%Y-%m-%d %H:%M:%S")
+            log_path.write_text(
+                f"{old},000 | OK | 1.0s | local | 0.5s latency | gone first\n"
+                "gone second line\n"
+                + history_mod.one_line(f"{old},001", "LOOKUP-OUT | 1s | g | old\nanswer") + "\n"
+                + history_mod.one_line("2026-12-04 10:00:00,000",
+                                       "LOOKUP-OUT | 1s | g | new\nanswer") + "\n", "utf-8")
+            assert history_mod.prune(30, now=now) == (3, 0)
+            assert [e.text for e in history_mod._events_in(log_path)] == ["new\nanswer"]
+    finally:
+        for h in list(logger.handlers):
+            logger.removeHandler(h)
+            h.close()
         shutil.rmtree(d, ignore_errors=True)
 
 

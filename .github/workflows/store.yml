@@ -68,18 +68,26 @@ jobs:
       PUBLISHER: CN=F51974FB-3E8A-4445-A554-758D2DCE56BB
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
+      # the release's tag and the dispatch input reach the script as data,
+      # through env, and are checked before anything uses them (audit
+      # 2026-12-05, C6: they were spliced into the script's text)
       - name: The release
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
         run: |
-          $tag = "${{ github.event.release.tag_name }}"
-          if (-not $tag) { $tag = "${{ inputs.tag }}" }
-          if (-not $tag) { $tag = (gh release view --repo "${{ github.repository }}" --json tagName -q .tagName) }
+          $tag = $env:RELEASE_TAG
+          if (-not $tag) { $tag = $env:INPUT_TAG }
+          if (-not $tag) { $tag = (gh release view --repo $env:REPO --json tagName -q .tagName) }
           if ($tag -notmatch '^v(\d+\.\d+\.\d+)$') { throw "'$tag' is not a release tag vX.Y.Z" }
           $version = $Matches[1]
-          gh release download $tag --repo "${{ github.repository }}" --dir dl `
+          gh release download $tag --repo $env:REPO --dir dl `
             -p "DeskIT-Setup-$version.exe" -p "DeskIT-Setup-$version.exe.sha256"
           $want = ((Get-Content "dl/DeskIT-Setup-$version.exe.sha256" -Raw).Trim() -split "\s+")[0].ToLower()
           $got = (Get-FileHash "dl/DeskIT-Setup-$version.exe" -Algorithm SHA256).Hash.ToLower()

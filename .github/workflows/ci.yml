@@ -26,6 +26,11 @@ concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
 
+# Read-only, said here and not left to the repository's default (audit
+# 2026-12-05, C6): this workflow runs fork pull requests' code.
+permissions:
+  contents: read
+
 jobs:
   product:
     # Push covers every branch of this repository; pull_request is kept
@@ -46,7 +51,11 @@ jobs:
       DESKIT_PORTABLE: "1"
       PYTHONUTF8: "1"
     steps:
+      # the suite is third-party code too (every wheel in the lock): no
+      # token left in .git/config for it to find
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
@@ -67,14 +76,16 @@ jobs:
       # Then the Recording pack the way packs.py fetches it — av pinned
       # and hashed from packs.lock (13.4, D24; faster-whisper imports it,
       # and the suite records) — and requests, the suite's own HTTP
-      # client for the phone routes: a test dependency, not a product one.
+      # client for the phone routes: a test dependency, not a product one,
+      # by hash from dev/test-requirements.lock like everything else here
+      # (audit 2026-12-05, C8/D5: it came by name alone, no version, no hash).
       - name: Install
         shell: pwsh
         run: |
           python -m pip install --require-hashes --no-deps --only-binary=:all: -r requirements.lock
           python -c "import packs, sys; sys.stdout.write(packs.requirements_text(packs.pack('recording')))" | Set-Content -Path (Join-Path $env:RUNNER_TEMP recording.txt) -Encoding utf8
           python -m pip install --require-hashes --no-deps --only-binary=:all: -r (Join-Path $env:RUNNER_TEMP recording.txt)
-          python -m pip install requests
+          python -m pip install --require-hashes --no-deps --only-binary=:all: -r dev/test-requirements.lock
           python -m pip check
 
       # tests.py --no-screen through dev/ci_suite.py: a test that fails and
@@ -121,6 +132,7 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "22.23.4"
+          package-manager-cache: false
 
       - name: Build the pages
         shell: pwsh

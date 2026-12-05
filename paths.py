@@ -453,6 +453,72 @@ def resolve_folder(folder: str | os.PathLike) -> Path:
     return path
 
 
+def _windows_folder(call: str, fallback: str) -> Path:
+    """GetSystemDirectoryW / GetWindowsDirectoryW, through a private
+    ``WinDLL`` (argtypes on ``ctypes.windll`` leak into every module), with
+    the environment only when the call fails."""
+    try:
+        import ctypes
+
+        buf = ctypes.create_unicode_buffer(520)
+        n = getattr(ctypes.WinDLL("kernel32"), call)(buf, len(buf))
+        if 0 < n < len(buf):
+            return Path(buf.value[:n])
+    except Exception:                                      # noqa: BLE001
+        pass
+    root = os.environ.get("SystemRoot") or os.environ.get("windir") or r"C:\Windows"
+    return Path(root) / fallback if fallback else Path(root)
+
+
+def system_tool(*parts: str) -> str:
+    """The full path of a program Windows keeps in System32 —
+    ``system_tool("powercfg.exe")``,
+    ``system_tool("WindowsPowerShell", "v1.0", "powershell.exe")``.
+
+    Never a bare name (2026-12-05 audit, W4): CreateProcess looks for a
+    bare name in the folder of the exe that runs us (``python\\`` beside
+    ``app\\`` on an installed copy) and in the CURRENT DIRECTORY before it
+    reaches System32, so a ``powershell.exe`` in either would run as this
+    user instead of Windows' own."""
+    return str(_windows_folder("GetSystemDirectoryW", "System32").joinpath(*parts))
+
+
+def windows_tool(name: str) -> str:
+    """The full path of a program in the Windows folder itself
+    (``explorer.exe``), for the same reason as ``system_tool``."""
+    return str(_windows_folder("GetWindowsDirectoryW", "").joinpath(name))
+
+
+def powershell() -> str:
+    """Windows PowerShell 5.1 by full path (the WinRT projection lives
+    there; pwsh 7 has none)."""
+    return system_tool("WindowsPowerShell", "v1.0", "powershell.exe")
+
+
+#: Where NVIDIA's driver puts nvidia-smi: System32 since the R418-era
+#: DCH drivers (this PC, 2026-12-05), the NVSMI folder before them.
+NVSMI_FOLDER = (r"NVIDIA Corporation", "NVSMI")
+
+
+def nvidia_smi() -> str:
+    """nvidia-smi by full path: System32 first, then the old NVSMI folder
+    under Program Files. When neither holds it, the System32 path anyway —
+    running it raises FileNotFoundError, which every caller already reads
+    as "no NVIDIA card" — and never the bare name, whose search would
+    reach ``PATH``, which the GPU pack prepends with a folder of its own
+    (packs.activate)."""
+    first = system_tool("nvidia-smi.exe")
+    if os.path.isfile(first):
+        return first
+    for env in ("ProgramW6432", "ProgramFiles"):
+        base = os.environ.get(env)
+        if base:
+            old = os.path.join(base, *NVSMI_FOLDER, "nvidia-smi.exe")
+            if os.path.isfile(old):
+                return old
+    return first
+
+
 def describe() -> str:
     """One line for a log or the Files card."""
     mode = "portable" if FLAT else "installed"
