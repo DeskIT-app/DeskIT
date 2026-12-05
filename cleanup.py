@@ -14,6 +14,7 @@ left alone unless the user opts in via config.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 # Pure hesitation noises — these are never meaningful words on their own.
 DEFAULT_FILLERS = ("אה", "אהה", "אממ", "אמm", "המ", "המם", "אמ",
@@ -361,3 +362,65 @@ def clean(text: str, fillers: tuple[str, ...] = DEFAULT_FILLERS,
     # it works ("not finished"). main.py takes "" as no speech, and clears
     # that marker.
     return tidy_spacing(mark_trailing_offs(text)) if _has_words(text) else ""
+
+
+# ----------------------------------------------------- a model's own marks
+
+#: Characters that are not words and still do something where they land
+#: (2026-12-05 audit, L1). The repair pass, the punctuation pass and the
+#: translation compare WORDS — polish._is_safe, punctuate.is_safe — so a
+#: reply could carry a line break, a tab or a control character the
+#: dictation never had, and all three paste at the cursor: a line break
+#: pasted into a console is Enter (half a dictated command runs), in a chat
+#: box it sends the message. Unicode's own categories decide, not a list:
+#: every control (Cc: C0, DEL, C1 — CR, LF, TAB, NEL among them), every
+#: format character (Cf: the bidi embeddings, overrides and isolates
+#: U+202A-E and U+2066-9, LRM/RLM, the zero-widths, the soft hyphen, the
+#: tag characters that hide text from a reader) and the two separators
+#: (Zl, Zp: U+2028, U+2029).
+_MARK_CATEGORIES = frozenset(("Cc", "Cf", "Zl", "Zp"))
+
+
+def _is_mark(ch: str) -> bool:
+    return unicodedata.category(ch) in _MARK_CATEGORIES
+
+
+def _spacing(ch: str) -> bool:
+    """A mark that stood BETWEEN two words: dropped, it would glue them."""
+    return unicodedata.category(ch) in ("Cc", "Zl", "Zp")
+
+
+def no_new_marks(original: str, reply: str) -> str:
+    """`reply` with every mark (_MARK_CATEGORIES) the ORIGINAL did not
+    have taken out — the guard every model reply passes before it can be
+    pasted (polish.Polisher.polish, punctuate.Punctuator.punctuate,
+    translate.Translator.translate).
+
+    Counted per character: a reply keeps as many of each mark (a line
+    break, a tab) as the text it was given had, the first ones it wrote;
+    any more are not the user's. A spacing mark (a line break, a tab, any
+    other control) becomes ONE space between words and nothing beside a
+    space or at either end; an invisible one (Cf) is simply dropped.
+    Nothing else is touched — house rule 3: this only takes out what the
+    user did not dictate, never a letter of what he did."""
+    if not reply:
+        return reply
+    allowed: dict[str, int] = {}
+    for ch in original or "":
+        if _is_mark(ch):
+            allowed[ch] = allowed.get(ch, 0) + 1
+    out: list[str] = []
+    gap = False                      # a spacing mark waiting for a word
+    for ch in reply:
+        if _is_mark(ch):
+            if allowed.get(ch, 0) > 0:
+                allowed[ch] -= 1
+            else:
+                gap = gap or _spacing(ch)
+                continue
+        if gap:
+            if out and not out[-1].isspace() and not ch.isspace():
+                out.append(" ")
+            gap = False
+        out.append(ch)
+    return "".join(out)

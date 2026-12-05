@@ -1972,7 +1972,7 @@ def open_folder(path: Path) -> None:
     """
     import subprocess
     try:
-        subprocess.Popen(["explorer", "/select,", str(Path(path).resolve())],
+        subprocess.Popen([paths.windows_tool("explorer.exe"), "/select,", str(Path(path).resolve())],
                          creationflags=0x08000000)
     except Exception:
         log.debug("could not open the captures folder", exc_info=True)

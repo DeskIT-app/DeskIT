@@ -307,7 +307,7 @@ def _run_powercfg(args: list[str], timeout: float = 15) -> tuple[int, str]:
     """powercfg, windowless. (exit code, combined output)."""
     try:
         done = subprocess.run(
-            ["powercfg", *args], capture_output=True, text=True,
+            [paths.system_tool("powercfg.exe"), *args], capture_output=True, text=True,
             timeout=timeout, creationflags=CREATE_NO_WINDOW,
             encoding="utf-8", errors="replace")
     except Exception as e:            # noqa: BLE001
@@ -362,7 +362,7 @@ def write_timeouts(values: dict, run=None) -> list[str]:
 def _powershell(script: str, timeout: float = 20) -> str | None:
     try:
         done = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive",
+            [paths.powershell(), "-NoProfile", "-NonInteractive",
              "-ExecutionPolicy", "Bypass", "-Command", script],
             capture_output=True, text=True, timeout=timeout,
             creationflags=CREATE_NO_WINDOW, encoding="utf-8",
@@ -449,7 +449,7 @@ def process_count(image: str = "claude.exe") -> int | None:
     tasklist would not answer."""
     try:
         done = subprocess.run(
-            ["tasklist", "/FI", f"IMAGENAME eq {image}", "/NH"],
+            [paths.system_tool("tasklist.exe"), "/FI", f"IMAGENAME eq {image}", "/NH"],
             capture_output=True, text=True, timeout=15,
             creationflags=CREATE_NO_WINDOW, encoding="utf-8",
             errors="replace")
@@ -669,7 +669,7 @@ def gpu_memory(timeout: float = 5) -> tuple[int, int] | None:
     without one, or when it does not answer."""
     try:
         done = subprocess.run(
-            ["nvidia-smi", "--query-gpu=memory.used,memory.total",
+            [paths.nvidia_smi(), "--query-gpu=memory.used,memory.total",
              "--format=csv,noheader,nounits"],
             capture_output=True, text=True, timeout=timeout,
             creationflags=CREATE_NO_WINDOW, encoding="utf-8",

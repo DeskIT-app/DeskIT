@@ -96,7 +96,7 @@ def task_state(want: str = "ask", runner=None) -> str | None:
     encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     try:
         done = (runner or _run)(
-            ["powershell.exe", "-NoProfile", "-NonInteractive",
+            [paths.powershell(), "-NoProfile", "-NonInteractive",
              "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
             capture_output=True, text=True, timeout=30,
             creationflags=CREATE_NO_WINDOW)

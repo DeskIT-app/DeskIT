@@ -7901,7 +7901,12 @@ def setup_logging() -> None:
     file_handler = logging.handlers.RotatingFileHandler(
         paths.TRANSCRIPTS_LOG, maxBytes=1_000_000,
         backupCount=transcript_backups(), encoding="utf-8")
-    file_handler.setFormatter(logging.Formatter("%(asctime)s | %(message)s"))
+    # One event, one physical line: a message with a line break in it - a
+    # model's answer, a translation - is written escaped and marked, so no
+    # text can start a record of its own on the Said page (history.one_line,
+    # 2026-12-05 audit I1). Every other line is what it always was.
+    import history as history_mod
+    file_handler.setFormatter(history_mod.LineFormatter())
     transcript_log.addHandler(file_handler)
     transcript_log.propagate = False  # transcripts.log only
 
