@@ -13432,9 +13432,18 @@ def test_the_control_pipe_is_this_accounts_alone_both_ways() -> None:
             win32file.CloseHandle(probe)
         mine = control._own_sid()
         assert sddl.startswith("D:P"), sddl
-        aces = re.findall(r"\(([^)]*)\)", sddl)
-        assert sorted(a.split(";")[-1] for a in aces) == sorted([mine, "SY"]), sddl
+        # SDDL writes a well-known account as its alias — the built-in
+        # Administrator (CI's runner) is "LA", not its SID — so the
+        # trustees are compared as SIDs, never as strings.
+        def trustees(text: str) -> list[str]:
+            return sorted(win32security.ConvertSidToStringSid(
+                win32security.ConvertStringSidToSid(ace.split(";")[-1]))
+                for ace in re.findall(r"\(([^)]*)\)", text))
+        assert trustees(sddl) == sorted([mine, "S-1-5-18"]), sddl
         assert ";;;WD)" not in sddl and ";;;AN)" not in sddl, sddl
+        administrator = win32security.ConvertSidToStringSid(
+            win32security.ConvertStringSidToSid("LA"))
+        assert trustees("D:P(A;;FA;;;LA)(A;;FA;;;SY)") == sorted([administrator, "S-1-5-18"])
         assert control.send("status") == {"ok": True, "cmd": "status"}
 
         # the client's question, on a real process of another account

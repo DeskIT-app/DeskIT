@@ -782,7 +782,8 @@ class _Handler(BaseHTTPRequestHandler):
         version). A request with the bearer is let through whatever it
         says: no page holds the token, and the keyboard's pasted line
         reaches this door through `tailscale serve`, which keeps the
-        tailnet name in Host (so does the emulator's 10.0.2.2)."""
+        tailnet name in Host (an emulator's host address is the same
+        case: whatever Host it names, the bearer is what lets it in)."""
         if loopback_host(self.headers.get("Host")) and self.headers.get("Origin") is None:
             return True
         if self._authorised():
