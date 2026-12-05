@@ -32,8 +32,8 @@ of our own that connects and says nothing frees its instance too. Remote
 clients are refused by flag. The pipe NAME is machine-global, so what the
 descriptor cannot stop is a program creating it FIRST: the app refuses to
 serve beside one (FILE_FLAG_FIRST_PIPE_INSTANCE below), and the CLIENT
-asks Windows which process serves the end it opened and talks only to a
-process of its own account (`_served_by_us`). It opens with
+talks only to a pipe its own account owns, served by a process of its own
+account as far as Windows will say (`_served_by_us`). It opens with
 SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, so whatever serves the
 pipe may learn who the desk is and can never act as it.
 
@@ -203,7 +203,27 @@ def _served_by_us(win32pipe, handle) -> bool:
     Asked before a byte is written: the name is machine-global, and a
     program of another account that made it first would otherwise be
     handed every command the desk sends — a typed recovery key among them
-    — and answer with whatever status it liked."""
+    — and answer with whatever status it liked.
+
+    Two witnesses, and BOTH must say this account (security review
+    2026-12-05, X2). The pipe's owner, always: our own server writes this
+    account there (`_private_sa`), and another account can write only
+    itself. And the user of the process Windows names as the server,
+    whenever its token opens. The process alone was the first test, and it
+    is not enough: GetNamedPipeServerProcessId keeps the id of the process
+    that MADE the instance, so one that made it and left while another of
+    its account held the instance open leaves an id Windows may hand to
+    any new process of ours. A token that will not open (a copy of ours
+    running elevated, read from an unelevated desk, or any other account's
+    process) leaves the owner alone to decide, as before.
+
+    A copy of 1.0.10 or older made its pipe with the DEFAULT descriptor,
+    whose owner is the token's default owner: the user itself for a
+    process that is not elevated (measured 2026-12-06 on this PC, a
+    Medium-integrity process: the pipe named the user's own SID), so a
+    desk of this version still talks to it. An elevated old copy names
+    Administrators there and is refused, which an unelevated desk already
+    did."""
     try:
         pid = int(win32pipe.GetNamedPipeServerProcessId(handle))
     except Exception:                       # noqa: BLE001
@@ -214,13 +234,10 @@ def _served_by_us(win32pipe, handle) -> bool:
         return False
     if pid <= 0:
         return False
+    if _pipe_owner(handle) != mine:
+        return False
     user = _user_of(pid)
-    if user is not None:
-        return user == mine
-    # The token would not open: a copy of ours running elevated reads that
-    # way from an unelevated desk, and so does every other account's
-    # process. The pipe's owner tells them apart.
-    return _pipe_owner(handle) == mine
+    return user is None or user == mine
 
 
 class ControlServer:

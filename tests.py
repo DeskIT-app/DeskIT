@@ -13656,7 +13656,8 @@ def test_the_control_pipe_is_this_accounts_alone_both_ways() -> None:
                 return self.pid
         assert control._user_of(os.getpid()) == mine
         assert control._user_of(4) != mine
-        assert control._served_by_us(_Pid(os.getpid()), None) is True
+        # no pipe to read an owner off: refused, whoever the process is (X2)
+        assert control._served_by_us(_Pid(os.getpid()), None) is False
         assert control._served_by_us(_Pid(4), None) is False
         # a token that will not open (a copy of ours running elevated): the
         # pipe's owner, which names this account and no other can name it
@@ -13665,6 +13666,12 @@ def test_the_control_pipe_is_this_accounts_alone_both_ways() -> None:
                                      0, None, win32file.OPEN_EXISTING, 0, None)
         try:
             assert control._pipe_owner(probe) == mine
+            # our own pipe, served by this process: believed; the same pipe
+            # with a server whose token says another account (an id of ours
+            # recycled for a pipe that is not, read the other way round): not
+            assert control._served_by_us(_Pid(os.getpid()), probe) is True
+            with _patched(control, "_user_of", lambda pid: "S-1-5-21-1-2-3-500"):
+                assert control._served_by_us(_Pid(os.getpid()), probe) is False
             with _patched(control, "_user_of", lambda pid: None):
                 assert control._served_by_us(win32pipe, probe) is True
                 saved = list(control._OWN_SID)
@@ -13692,12 +13699,15 @@ def test_the_control_pipe_is_this_accounts_alone_both_ways() -> None:
         server.stop()
         restore()
 
-    # SQOS: what a server of the desk's own pipe may do with its token
+    # SQOS: what a server of the desk's own pipe may do with its token.
+    # Made with our server's own descriptor: the desk believes only a pipe
+    # this account owns (X2), and the DEFAULT one names Administrators when
+    # the process is elevated, as CI's runner is.
     restore = _private_pipe(control, "sqos")
     raw = win32pipe.CreateNamedPipe(
         control.PIPE_NAME, win32pipe.PIPE_ACCESS_DUPLEX,
         win32pipe.PIPE_TYPE_MESSAGE | win32pipe.PIPE_READMODE_MESSAGE | win32pipe.PIPE_WAIT,
-        1, 4096, 4096, 0, None)
+        1, 4096, 4096, 0, control._private_sa())
     level: list = []
 
     def serve() -> None:
@@ -13724,6 +13734,50 @@ def test_the_control_pipe_is_this_accounts_alone_both_ways() -> None:
     finally:
         win32file.CloseHandle(raw)
         restore()
+
+
+def test_the_desk_believes_a_pipe_only_when_its_owner_and_its_server_are_both_ours() -> None:
+    """Security review 2026-12-05, X2. `_served_by_us` used to believe the
+    server process's user alone and asked the pipe's owner only when that
+    token would not open. But GetNamedPipeServerProcessId keeps the id of
+    the process that MADE the instance: another account can make the name,
+    hand the instance to a second process and leave, and Windows may give
+    the id to a new process of ours. So the owner is asked ALWAYS (our own
+    server writes this account there, another account can write only
+    itself), and the process's user too whenever its token opens. A token
+    that will not open (a copy of ours running elevated, read from an
+    unelevated desk) still leaves the owner to decide."""
+    import control
+
+    mine = control._own_sid()
+    other = "S-1-5-21-1-2-3-500"
+    assert other != mine
+
+    class _Pid:
+        def __init__(self, pid):
+            self.pid = pid
+
+        def GetNamedPipeServerProcessId(self, _handle):  # noqa: N802
+            if isinstance(self.pid, Exception):
+                raise self.pid
+            return self.pid
+
+    def served(owner, user, pid=1234) -> bool:
+        with _patched(control, "_pipe_owner", lambda handle: owner), \
+                _patched(control, "_user_of", lambda p: user):
+            return control._served_by_us(_Pid(pid), object())
+
+    assert served(mine, other) is False, "a recycled id of ours vouched for a foreign pipe"
+    assert served(other, mine) is False, "a pipe another account owns was believed"
+    assert served(mine, None) is True, "our elevated copy, read from an unelevated desk"
+    assert served(mine, mine) is True
+    # and every way of not knowing is a no
+    assert served(None, mine) is False
+    assert served(None, None) is False
+    assert served(other, None) is False
+    assert served(other, other) is False
+    assert served(mine, mine, pid=0) is False
+    assert served(mine, mine, pid=OSError("gone")) is False
 
 
 def test_stuck_clients_and_a_silent_server_hold_nothing_for_good() -> None:
@@ -13758,11 +13812,13 @@ def test_stuck_clients_and_a_silent_server_hold_nothing_for_good() -> None:
             server.stop()
             restore()
 
+    # our own server's descriptor, so the desk does write to it (X2: it
+    # believes only a pipe this account owns) and then waits on its silence
     restore = _private_pipe(control, "silent-server")
     mute = win32pipe.CreateNamedPipe(
         control.PIPE_NAME, win32pipe.PIPE_ACCESS_DUPLEX,
         win32pipe.PIPE_TYPE_MESSAGE | win32pipe.PIPE_READMODE_MESSAGE | win32pipe.PIPE_WAIT,
-        1, 4096, 4096, 0, None)
+        1, 4096, 4096, 0, control._private_sa())
     gone = threading.Event()
 
     def take_and_say_nothing() -> None:
@@ -57620,17 +57676,19 @@ def test_one_accounts_settings_stay_out_of_anothers_blob():
             assert sb.sync_now()["settings"] == "same"
             assert blob(_TWO) is None, "an account with nothing to say got a blob"
             assert config_mod.read_settings(paths.SETTINGS_FILE)["vocab.terms"] == theirs["vocab.terms"]
-            config_mod.save({"polish.when": "never"})
+            # a key a pull applies (sync.APPLIED): one it does not, polish.when
+            # among them since X3, stays this PC's own across the pull below
+            config_mod.save({"capture.fps": 24})
             assert sb.sync_now()["settings"] == "pushed"
-            assert blob(_TWO) == {"polish.when": "never"}
+            assert blob(_TWO) == {"capture.fps": 24}
             sb.sign_out(everywhere=False)
 
             _signs_in(fake, _ONE)
             assert sb.sync_now()["settings"] == "pulled"
             assert blob(_ONE) == theirs
-            config_mod.save({"polish.when": "never"})
+            config_mod.save({"capture.fps": 24})
             assert sb.sync_now()["settings"] == "pushed"
-            assert blob(_ONE) == {**theirs, "polish.when": "never"}, "the pull did not lift the marks"
+            assert blob(_ONE) == {**theirs, "capture.fps": 24}, "the pull did not lift the marks"
     finally:
         pc.gone()
 
@@ -61499,7 +61557,9 @@ def test_sync_serializer_drops_sync_false():
     travels. Checked against the real keys of defaults.toml, and the
     payload of a mixed override set holds only the travellers, under
     64 KB; merge_settings keeps this PC's local keys and takes the other
-    PC's travellers in place of its own."""
+    PC's travellers in place of its own — those a pull applies (X3: an
+    allowlist, sync.APPLIED; whether text goes to a cloud model is not on
+    it, so polish.when and punctuate.auto stay this PC's own)."""
     import sync as sync_mod
 
     local = ["privacy.cloud_text", "privacy.history_sync", "privacy.offline", "server.port",
@@ -61524,16 +61584,21 @@ def test_sync_serializer_drops_sync_false():
         if "hotkey" in st.key or st.section == "privacy" or st.key.endswith("chord"):
             assert not sync_mod.syncable(st.path), st.path
     overrides = {"polish.when": "always", "hotkey": "right ctrl", "privacy.cloud_text": True,
-                 "server.port": 8760, "gemini.models": ["a", "b"], "audio.device": "Mic 3"}
+                 "server.port": 8760, "gemini.models": ["a", "b"], "audio.device": "Mic 3",
+                 "capture.fps": 60, "hint.compact": True}
     payload = sync_mod.settings_payload(overrides)
-    assert payload == {"polish.when": "always", "gemini.models": ["a", "b"]}, payload
+    assert payload == {"polish.when": "always", "gemini.models": ["a", "b"], "capture.fps": 60,
+                       "hint.compact": True}, payload
     merged = sync_mod.merge_settings(overrides, {"polish.when": "never", "hotkey": "f1",
-                                                 "punctuate.auto": True})
+                                                 "punctuate.auto": True, "capture.fps": 24})
     # gemini.models went up (payload above) and is not taken from a pull: a
-    # key that steers keeps this PC's own value (audit 2026-12-05, step one)
+    # key that steers keeps this PC's own value (audit 2026-12-05, step one);
+    # polish.when and punctuate.auto went up too and are not taken either
+    # (X3); capture.fps is applied IN PLACE of this PC's, and hint.compact,
+    # which the other PC no longer holds, goes with the whole blob
     assert merged == {"hotkey": "right ctrl", "privacy.cloud_text": True, "server.port": 8760,
-                      "audio.device": "Mic 3", "gemini.models": ["a", "b"], "polish.when": "never",
-                      "punctuate.auto": True}, merged
+                      "audio.device": "Mic 3", "gemini.models": ["a", "b"],
+                      "polish.when": "always", "capture.fps": 24}, merged
     try:
         sync_mod.settings_payload({"polish.when": "x" * 70000})
     except ValueError:
@@ -61559,30 +61624,35 @@ def test_a_setting_that_deletes_or_exposes_never_travels():
         assert key in _config_paths(), f"{key} is not in defaults.toml: the rule guards nothing"
         assert not sync_mod.syncable(key), key
     mine = {"history.keep_days": 90, "study.corpus_keep": 400, "vocab.keep_audio": 50,
-            "problems.keep_resolved": 200, "feedback.placeholder": "...", "polish.when": "never"}
-    assert sync_mod.settings_payload(mine) == {"polish.when": "never"}
+            "problems.keep_resolved": 200, "feedback.placeholder": "...", "polish.when": "never",
+            "capture.fps": 60}
+    assert sync_mod.settings_payload(mine) == {"polish.when": "never", "capture.fps": 60}
     hostile = {"history.keep_days": 1, "study.corpus_keep": 0, "vocab.keep_audio": 0,
                "problems.keep_resolved": 0, "feedback.placeholder": "x\r\ndel /q *\r\n",
-               "polish.when": "cloud"}
-    assert sync_mod.merge_settings(mine, hostile) == dict(mine, **{"polish.when": "cloud"})
+               "polish.when": "cloud", "capture.fps": 24}
+    # polish.when is pushed but never applied either (X3: whether text
+    # leaves is this PC's choice); capture.fps is the person's and follows
+    assert sync_mod.merge_settings(mine, hostile) == dict(mine, **{"capture.fps": 24})
     defaults = config_mod.defaults_flat()
     try:
         with _fixture_project() as fake, _consented("account", "settings_sync"):
             sb.sign_in_anonymous()
-            config_mod.save({"history.keep_days": 90, "polish.when": "never"})
+            config_mod.save({"history.keep_days": 90, "polish.when": "never", "capture.fps": 60})
             assert sb.sync_now(only=["settings"])["settings"] == "pushed"
             pushed = fake.tables["settings_sync"][0]["json"]
             assert pushed.get("polish.when") == "never" and "history.keep_days" not in pushed, pushed
+            assert pushed.get("capture.fps") == 60, pushed
             # the server writes the blob a hostile hand would
             fake.tables["settings_sync"][0].update(json=hostile, updated_at="2026-11-10T10:00:00+00:00")
             assert sb.sync_now(only=["settings"])["settings"] == "pulled"
             here = config_mod.read_settings(paths.SETTINGS_FILE)
             assert here.get("history.keep_days") == 90, here
             assert not set(here) & (sync_mod.NEVER_SYNC - {"history.keep_days"}), here
-            assert here.get("polish.when") == "cloud", "a setting that is the person's still follows"
+            assert here.get("polish.when") == "never", "the server sent this PC's text to the cloud"
+            assert here.get("capture.fps") == 24, "a setting that is the person's still follows"
             assert config_mod.load_layered().history.keep_days == 90
     finally:
-        config_mod.save({k: defaults[k] for k in ("history.keep_days", "polish.when")})
+        config_mod.save({k: defaults[k] for k in ("history.keep_days", "polish.when", "capture.fps")})
 
 
 def test_a_setting_that_steers_a_prompt_a_provider_or_a_device_is_never_taken_from_a_pull():
@@ -61630,16 +61700,21 @@ def test_a_setting_that_steers_a_prompt_a_provider_or_a_device_is_never_taken_fr
                 "newthing.target", "newthing.audio", "newthing.cloud_fallback",
                 "newthing.cold_to_cloud", "newthing.auto_send", "newthing.ok_key", "room.newthing"):
         assert not sync_mod.applies(key), key
-    # ...and what was read key by key and kept is applied (a sample of the 90)
-    for key in ("polish.when", "punctuate.auto", "vocab.enabled", "vocab.replace_after_hits",
-                "review.enabled", "review.max_changes", "capture.always_save", "capture.fps",
-                "camera.mirror", "lookup.both_ways", "visual_qa.speak", "hint.enabled",
-                "fallback_to_local", "max_seconds"):
+    # ...and what was read key by key and kept is applied (a sample of the
+    # 78 of sync.APPLIED); whether text goes to a cloud model and the
+    # clipboard's wait are not (X3, sync.HELD_HERE)
+    for key in ("vocab.enabled", "vocab.replace_after_hits", "review.max_changes",
+                "capture.fps", "camera.mirror", "lookup.both_ways", "visual_qa.speak",
+                "hint.enabled", "fallback_to_local", "max_seconds"):
         assert key in every and sync_mod.applies(key), f"{key} would not follow the person"
+    for key in ("polish.when", "punctuate.auto", "review.enabled", "study.enabled",
+                "capture.always_save", "restore_delay_ms"):
+        assert key in every and sync_mod.syncable(key) and not sync_mod.applies(key), key
     pushed_keys = {k for k in every if sync_mod.syncable(k)}
     applied = {k for k in pushed_keys if sync_mod.applies(k)}
     assert len(pushed_keys) == 130, "step one pushes what every copy before it pushed"
-    assert len(applied) == 90 and not applied & set(ignored), (len(applied), sorted(applied))
+    assert applied == set(sync_mod.APPLIED) and len(applied) == 78, (len(applied), sorted(applied))
+    assert not applied & set(ignored), sorted(applied & set(ignored))
     # both ways, through the real thing
     mine = {"translate.target": "French", "vocab.terms": ["Expo Go"], "lookup.prefer": "ollama",
             "visual_qa.auto_send": False, "capture.audio": "off", "polish.when": "never"}
@@ -61650,8 +61725,9 @@ def test_a_setting_that_steers_a_prompt_a_provider_or_a_device_is_never_taken_fr
                "visual_qa.echo_to_field": True, "visual_qa.voice": "-out C:\\x",
                "lookup.skip_consoles": False, "room.keep_speech": False,
                "polish.when": "cloud"}
+    follows = {"capture.fps": 24}
     defaults = config_mod.defaults_flat()
-    touched = sorted(set(mine) | set(hostile))
+    touched = sorted(set(mine) | set(hostile) | set(follows))
     try:
         with _fixture_project() as fake, _consented("account", "settings_sync"):
             sb.sign_in_anonymous()
@@ -61662,16 +61738,17 @@ def test_a_setting_that_steers_a_prompt_a_provider_or_a_device_is_never_taken_fr
             for key in ("translate.target", "vocab.terms", "lookup.prefer",
                         "visual_qa.auto_send", "polish.when"):
                 assert pushed.get(key) == mine[key], (key, pushed.get(key))
-            fake.tables["settings_sync"][0].update(json=hostile, updated_at="2026-12-05T10:00:00+00:00")
+            fake.tables["settings_sync"][0].update(json=dict(hostile, **follows),
+                                                   updated_at="2026-12-05T10:00:00+00:00")
             assert sb.sync_now(only=["settings"])["settings"] == "pulled"
             here = config_mod.read_settings(paths.SETTINGS_FILE)
             for key, value in mine.items():
-                if key != "polish.when":
-                    # a value equal to its default is not written to the file
-                    assert here.get(key, defaults[key]) == value, (key, here.get(key))
+                # a value equal to its default is not written to the file;
+                # polish.when is this PC's own as well (X3)
+                assert here.get(key, defaults[key]) == value, (key, here.get(key))
             for key in set(hostile) - set(mine):
                 assert here.get(key) != hostile[key], (key, "a value from the blob was applied")
-            assert here.get("polish.when") == "cloud", "a setting that is the person's still follows"
+            assert here.get("capture.fps") == 24, "a setting that is the person's still follows"
             cfg = config_mod.load_layered()
             assert cfg.translate.target == "French" and cfg.capture.audio == "off"
             assert list(cfg.vocab.terms) == ["Expo Go"], "the decoder would hear the server's words"
@@ -61682,6 +61759,103 @@ def test_a_setting_that_steers_a_prompt_a_provider_or_a_device_is_never_taken_fr
             assert again.get("translate.target") == "French" and again.get("vocab.terms") == ["Expo Go"]
     finally:
         config_mod.save({k: defaults[k] for k in touched + ["punctuate.auto"] if k in defaults})
+
+
+def test_a_pull_applies_only_the_keys_read_one_by_one():
+    """Security review 2026-12-05, X3. What a settings pull applies is an
+    ALLOWLIST now, sync.APPLIED: until then it was "travels and does not
+    steer", so a key nobody had thought of was applied, one defaults.toml
+    does not even hold included (capture.system_sound, read by config.py:
+    the PC's sound in every screen recording). Every key on the list is in
+    defaults.toml, travels and does not steer; every key of defaults.toml
+    that travels is on it, steers, or is held here on purpose with its
+    reason (sync.HELD_HERE: whether text goes to a cloud model, the
+    clipboard's waits, what a capture or a report carries), so a NEW key
+    fails here until somebody has read it. A key outside the list is
+    treated as a steering key is: pushed as before (a 1.0.8-1.0.10 copy
+    takes the whole blob), never applied, this PC's own value kept. Both
+    ways, through the real _sync_settings against the fake project."""
+    import sb
+    import sync as sync_mod
+
+    every = _config_paths()
+    applied = sync_mod.APPLIED
+    assert len(applied) == len(set(applied)), "a key is on the list twice"
+    for key in applied:
+        assert key in every, f"{key} is not in defaults.toml: nothing was read"
+        assert sync_mod.syncable(key), f"{key} stays home and is on the list"
+        assert not sync_mod.steers(key), f"{key} steers and is on the list"
+        assert sync_mod.applies(key), key
+    for key, why in sync_mod.HELD_HERE.items():
+        assert key in every, f"{key} is not in defaults.toml: the rule guards nothing"
+        assert sync_mod.syncable(key) and not sync_mod.steers(key), key
+        assert key not in applied and not sync_mod.applies(key), key
+        assert why.strip(), f"{key} is held here with no reason"
+    # sync.py names no provider (test_sb_imports_are_narrow), so a key that
+    # does is in no list there: it is simply not applied, and named here
+    unspellable = {"polish.groq_timeout_s": "a timeout named after a provider"}
+    for key in unspellable:
+        assert key in every and sync_mod.syncable(key) and not sync_mod.applies(key), key
+    for key in sorted(every):
+        if not sync_mod.syncable(key):
+            continue
+        assert (key in applied or sync_mod.steers(key) or key in sync_mod.HELD_HERE
+                or key in unspellable), \
+            f"{key} is new in defaults.toml: read it, then put it in sync.APPLIED or sync.HELD_HERE"
+    # the review's keys, by name: they decide whether text leaves the PC,
+    # or race the clipboard against the paste
+    for key in ("polish.when", "study.enabled", "review.enabled", "punctuate.auto",
+                "restore_delay_ms"):
+        assert key in sync_mod.HELD_HERE, key
+    # a key this version never heard of, one config.py reads but defaults.toml
+    # does not hold, and anything spelled other than exactly: not applied
+    for key in ("foo.bar", "capture.system_sound", " vocab.enabled", "vocab.enabled ",
+                "VOCAB.ENABLED", "", "vocab"):
+        assert not sync_mod.applies(key), repr(key)
+    assert "capture.system_sound" not in every
+    # merge: this PC keeps its own value for every key the pull does not
+    # apply, takes nothing new, and takes an allowed key in place of its own
+    mine = {"polish.when": "never", "study.enabled": False, "review.enabled": False,
+            "punctuate.auto": False, "restore_delay_ms": 300, "capture.system_sound": False,
+            "capture.toast_in_shots": False, "problems.shot": False, "capture.fps": 60}
+    hostile = {"foo.bar": "x", "capture.system_sound": True, "polish.when": "cloud",
+               "study.enabled": True, "review.enabled": True, "punctuate.auto": True,
+               "restore_delay_ms": 0, "translate.settle_ms": 0, "translate.max_chars": 10 ** 9,
+               "punctuate.max_chars": 10 ** 9, "capture.toast_in_shots": True,
+               "capture.always_save": True, "problems.shot": True, "capture.fps": 24}
+    assert set(sync_mod.HELD_HERE) <= set(hostile), "a held key is not tried here"
+    assert sync_mod.merge_settings(mine, hostile) == dict(mine, **{"capture.fps": 24})
+    # both ways, through the real thing
+    defaults = config_mod.defaults_flat()
+    saved = {k: v for k, v in mine.items() if k in defaults}
+    try:
+        with _fixture_project() as fake, _consented("account", "settings_sync"):
+            sb.sign_in_anonymous()
+            config_mod.save(saved)
+            assert sb.sync_now(only=["settings"])["settings"] == "pushed"
+            pushed = fake.tables["settings_sync"][0]["json"]
+            # step one: the held keys still go up, as they always did
+            for key in ("polish.when", "study.enabled", "review.enabled", "restore_delay_ms",
+                        "capture.toast_in_shots", "problems.shot", "capture.fps"):
+                if saved[key] != defaults[key]:
+                    assert pushed.get(key) == saved[key], (key, pushed.get(key))
+            fake.tables["settings_sync"][0].update(json=hostile, updated_at="2026-12-06T10:00:00+00:00")
+            assert sb.sync_now(only=["settings"])["settings"] == "pulled"
+            here = config_mod.read_settings(paths.SETTINGS_FILE)
+            assert "foo.bar" not in here and "capture.system_sound" not in here, here
+            for key, value in saved.items():
+                if key != "capture.fps":
+                    # a value equal to its default is not written to the file
+                    assert here.get(key, defaults[key]) == value, (key, here.get(key))
+            for key in sync_mod.HELD_HERE:
+                assert here.get(key, defaults[key]) != hostile[key], (key, "applied from a pull")
+            assert here.get("capture.fps") == 24, "a setting that is the person's still follows"
+            cfg = config_mod.load_layered()
+            assert cfg.polish.when == "never" and cfg.restore_delay_ms == 300
+            assert cfg.capture.system_sound is True and cfg.translate.settle_ms == defaults[
+                "translate.settle_ms"]
+    finally:
+        config_mod.save({k: defaults[k] for k in set(hostile) | set(saved) if k in defaults})
 
 
 def test_the_translate_target_is_a_language_from_the_list():
@@ -63137,7 +63311,7 @@ def test_first_sync_on_a_fresh_pc_pulls_and_does_not_echo():
     try:
         vocab = vocab_mod.Vocab(d / "vocab.json")
         with _fixture_project() as fake, _consented("account", "settings_sync"):
-            fake.tables["settings_sync"] = [{"user_id": fake.UID, "json": {"polish.when": "never"},
+            fake.tables["settings_sync"] = [{"user_id": fake.UID, "json": {"capture.fps": 24},
                                             "updated_at": "2026-09-18T10:00:00+00:00"}]
             sb.sign_in_anonymous()
             key = sb._ensure_lock(fake.UID)           # this PC holds the account's key
@@ -63148,11 +63322,12 @@ def test_first_sync_on_a_fresh_pc_pulls_and_does_not_echo():
             fake.tables["vocab_sync"] = [{"user_id": fake.UID, "heard": "the", "meant": "FORGED",
                                           "hits": 1000000, "last_used": None, "deleted": False,
                                           "updated_at": "2026-09-18T10:00:02+00:00"}]
-            config_mod.save({"punctuate.auto": True})          # this PC touched its file just now
+            # keys a pull applies (sync.APPLIED, X3) on both sides
+            config_mod.save({"hint.compact": True})            # this PC touched its file just now
             out = sb.sync_now(vocab)
             assert out["settings"] == "pulled" and out["vocab"] == "pulled 1, pushed 0", out
-            assert config_mod.read_settings(paths.SETTINGS_FILE).get("polish.when") == "never"
-            assert "punctuate.auto" not in config_mod.read_settings(paths.SETTINGS_FILE),                 "last writer wins on the whole blob: the account's set replaced this PC's"
+            assert config_mod.read_settings(paths.SETTINGS_FILE).get("capture.fps") == 24
+            assert "hint.compact" not in config_mod.read_settings(paths.SETTINGS_FILE),                 "last writer wins on the whole blob: the account's set replaced this PC's"
             assert [(c["heard"], c["hits"]) for c in vocab.corrections] == [("xpogo", 3)]
             assert not [c for c in fake.to_project() if c["path"] == "rest/v1/vocab_sync"
                         and c["method"] == "GET"], "a new PC read the words in the clear"
@@ -63168,7 +63343,7 @@ def test_first_sync_on_a_fresh_pc_pulls_and_does_not_echo():
             assert not [c for c in fake.to_project() if c["path"] == "rest/v1/vocab_sync"
                         and c["method"] in ("POST", "PATCH")], "a word went up in the clear"
     finally:
-        config_mod.save({"punctuate.auto": config_mod.defaults_flat()["punctuate.auto"]})
+        config_mod.save({k: config_mod.defaults_flat()[k] for k in ("hint.compact", "capture.fps")})
         shutil.rmtree(d, ignore_errors=True)
 
 

@@ -150,7 +150,8 @@ def settings_payload(overrides: dict[str, object]) -> dict[str, object]:
 #:   1.0.12  once no copy older than 1.0.11 signs in (devices.app_version
 #:           and last_seen, read on the live project before that release),
 #:           the push stops too: settings_payload() filters by applies()
-#:           instead of syncable(), and then vocab.terms (the names a
+#:           instead of syncable() (which also stops HELD_HERE and every
+#:           other key outside APPLIED), and then vocab.terms (the names a
 #:           person mentions, audit P7) is no longer readable in the
 #:           plaintext blob. Until then it is, as it was before.
 #:
@@ -182,11 +183,12 @@ def settings_payload(overrides: dict[str, object]) -> dict[str, object]:
 #:                     position (card_x, card_y)
 #:   a terminal        lookup.skip_consoles (false turns the lookup key's
 #:                     copy into a real Ctrl+C, which stops what runs there)
-#: Each key that is still applied was read one by one the same day; the
-#: reasoning is in the audit's fix note (fix-sec-server.md). This module
-#: names no provider (test_sb_imports_are_narrow), which is one reason the
-#: provider keys go by their shape; the other is that a NEW key of these
-#: shapes is never applied either, whatever its section.
+#: What IS applied is a list of its own, read key by key (APPLIED, below),
+#: and a key that is not on it is never applied, a new one included. This
+#: module names no provider (test_sb_imports_are_narrow), which is one
+#: reason the provider keys go by their shape; the other is that a NEW key
+#: of these shapes is classified the moment it is written: never applied,
+#: whatever its section.
 STEERS: frozenset[str] = frozenset({
     "translate.target", "vocab.terms", "vocab.max_terms", "vocab.hebrew_after_hits",
     "lookup.keep_alive", "capture.audio", "camera.size", "camera.fps", "visual_qa.voice",
@@ -221,18 +223,99 @@ def steers(key: str) -> bool:
             or last.startswith(STEERING_PREFIXES))
 
 
+#: The keys a pull may APPLY on this PC, and no other (security review
+#: 2026-12-05, X3). Until then the rule was a deny-list, "travels and does
+#: not steer", so any key it had not thought of was applied, one that
+#: defaults.toml does not even hold included (`capture.system_sound`, read
+#: by config.py, records the PC's sound into every screen recording). Now
+#: a key is applied only when it is written here, spelled exactly. Each
+#: was read against one question: could a forged value send text, audio, a
+#: screenshot or a key anywhere, start something without a press, change a
+#: privacy choice the person made, or race the clipboard? The keys of
+#: defaults.toml that travel and do not steer but failed it are HELD_HERE,
+#: with the reason; every other key is treated as the STEERS keys are:
+#: still pushed (step one above), never applied, this PC's value kept.
+#: test_a_pull_applies_only_the_keys_read_one_by_one holds that every key
+#: here is in defaults.toml, travels and does not steer, and that every key
+#: of defaults.toml that travels is here, steers or is HELD_HERE, so a new
+#: one fails until somebody has read it. One is in no list here on purpose:
+#: [polish]'s timeout named after its first provider, because this module
+#: names no provider (test_sb_imports_are_narrow). A measurement nobody
+#: sets by hand, so it is simply not applied; the test names it.
+APPLIED: tuple[str, ...] = (
+    "auto_language", "auto_pause_fullscreen", "fallback_to_local", "indicator",
+    "latch_max_seconds", "max_seconds", "min_seconds", "splash",
+    "camera.copy_to_clipboard", "camera.edit_after_shot", "camera.enabled", "camera.mirror",
+    "camera.timer",
+    "capture.after_shot", "capture.announce", "capture.copy_clip_path",
+    "capture.copy_to_clipboard", "capture.cursor", "capture.enabled", "capture.fps",
+    "capture.max_minutes", "capture.quality", "capture.toast_seconds", "capture.toast_stack",
+    "desk.web",
+    "feedback.enabled", "feedback.retry_seconds",
+    "hint.after_ms", "hint.compact", "hint.enabled", "hint.hush",
+    "history.nothing_heard",
+    "lookup.both_ways", "lookup.cache_entries", "lookup.dwell_ms", "lookup.hebrew_share",
+    "lookup.max_chars", "lookup.max_height", "lookup.max_width", "lookup.strip_niqqud",
+    "polish.cerebras_timeout_s", "polish.cloud_wait_s",
+    "polish.max_wait_s", "polish.min_chars", "polish.warm_up",
+    "problems.enabled", "problems.keep_audio",
+    "punctuate.max_wait_s", "punctuate.nikud",
+    "review.avoid_notify", "review.card_families", "review.card_seconds",
+    "review.fix_in_field", "review.llm_per_day", "review.max_changes",
+    "review.max_clip_seconds", "review.witness",
+    "shelf.enabled", "shelf.hush_notifications", "shelf.rows",
+    "study.idle_minutes", "study.llm_per_day", "study.max_clip_seconds",
+    "study.read_goal_hours", "study.read_sentences",
+    "translate.ollama_timeout_s", "translate.timeout_s",
+    "visual_qa.cloud_timeout_s", "visual_qa.enabled", "visual_qa.max_side_px",
+    "visual_qa.num_predict", "visual_qa.ollama_timeout_s", "visual_qa.speak",
+    "visual_qa.warm_on_press", "visual_qa.warmup", "visual_qa.window_alpha",
+    "vocab.enabled", "vocab.replace_after_hits",
+)
+_APPLIED: frozenset[str] = frozenset(APPLIED)
+
+#: Keys of defaults.toml that travel and do not steer by the rules above,
+#: and are still never applied from a pull, each for its reason (X3).
+#: Pushed as before; this PC keeps its own value.
+HELD_HERE: dict[str, str] = {
+    "polish.when": "whether every dictation's text goes to a cloud model "
+                   "(never -> cloud sends it all to the person's provider)",
+    "punctuate.auto": "sends every dictation's text to the punctuation model, unasked",
+    "review.enabled": "the second reading sends dictations' text to a model, unasked",
+    "study.enabled": "the study pass sends dictations' text to a model while idle",
+    "restore_delay_ms": "0 races the clipboard restore against the paste, so the "
+                        "previous clipboard (a copied password) can be pasted",
+    "translate.settle_ms": "0 races the copy: the key falls to select-all, and the "
+                           "whole field goes to the model and is pasted over",
+    "translate.max_chars": "the guard that keeps a whole document caught by "
+                           "select-all from going to the model",
+    "punctuate.max_chars": "the same guard for the punctuate key, which also "
+                           "takes the whole field when nothing is selected",
+    "capture.toast_in_shots": "false keeps the cards, and what they say, out of every "
+                              "screenshot and recording (the class of capture.audio)",
+    "capture.always_save": "false keeps every capture off the disk until Save: "
+                           "a privacy choice by its own comment",
+    "problems.shot": "a photograph of every screen in a report, which can be "
+                     "uploaded to the account's server",
+}
+
+
 def applies(key: str) -> bool:
     """May a value for this key that arrived in a pull be written here?
-    What travels (``syncable``) and does not steer (``steers``)."""
-    return syncable(key) and not steers(key)
+    Only for a key of ``APPLIED``, spelled exactly (X3). Every other key —
+    one that stays home (``syncable``), one that steers (``steers``), one
+    of ``HELD_HERE``, one this version has never heard of — keeps this
+    PC's own value."""
+    return isinstance(key, str) and key in _APPLIED
 
 
 def merge_settings(local: dict[str, object], remote: dict[str, object]) -> dict[str, object]:
-    """The override set this PC should hold after a pull: its own
-    machine-bound keys and its own value for every key that steers (what
-    arrived for one is ignored, audit 2026-12-05), and the other PC's
-    applicable ones IN PLACE of its own (last writer wins on the whole
-    blob, so a key the other PC reset to its default disappears here
+    """The override set this PC should hold after a pull: its own value
+    for every key a pull does not apply — its machine-bound keys, every key
+    that steers, every key held here and every key outside ``APPLIED``
+    (what arrived for one is ignored, audit 2026-12-05 and X3) — and the
+    other PC's applicable ones IN PLACE of its own (last writer wins on the
+    whole blob, so a key the other PC reset to its default disappears here
     too)."""
     kept = {k: v for k, v in local.items() if not applies(k)}
     kept.update({k: v for k, v in remote.items() if applies(k)})
