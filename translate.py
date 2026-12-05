@@ -33,6 +33,7 @@ import time
 
 import net
 import privacy
+from cleanup import no_new_marks
 from transcribers.base import RateLimitError, TranscriptionError
 
 log = logging.getLogger("app")
@@ -673,7 +674,16 @@ class Translator:
         return missing
 
     def translate(self, text: str) -> tuple[str, str]:
-        """Returns (translated_text, backend_name)."""
+        """Returns (translated_text, backend_name).
+
+        A translation brings new words, never a new line break, tab,
+        control or invisible mark: the reply is pasted at the cursor, and
+        a line break there is Enter in a console (cleanup.no_new_marks,
+        2026-12-05 audit L1)."""
+        out, name = self._translate(text)
+        return no_new_marks(text, out), name
+
+    def _translate(self, text: str) -> tuple[str, str]:
         for name in self._ranked():
             if name == "ollama":
                 local = self._local_backend()

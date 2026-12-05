@@ -839,7 +839,7 @@ def network_profiles() -> str:
     otherwise, so most people are there."""
     try:
         said = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+            [paths.powershell(), "-NoProfile", "-NonInteractive", "-Command",
              "(Get-NetConnectionProfile).NetworkCategory"],
             capture_output=True, encoding="utf-8", errors="replace", timeout=15,
             check=False, creationflags=_NO_WINDOW).stdout or ""

@@ -386,7 +386,10 @@ def _parse_iso(text: str | None) -> datetime | None:
 def remote_line(row: dict, device_name: str) -> str:
     """One row of another PC as a transcripts.log line history.py reads:
     ``<local stamp> | REMOTE | <kind> | <device> | <engine> | <seconds>s | <text>``,
-    the text's newlines kept (a continuation line is the format's own).
+    the text's newlines kept, on ONE line (history.one_line escapes and marks
+    it; 2026-12-05 audit I1 — a raw line break let a text start a record of
+    its own on the Said page). The other fields are one-line words: no pipe,
+    no line break, no control or invisible mark (_field).
     A learned row's text is written ``<raw> || <text>`` — what was shown
     and what it was fixed to, the CORRECTED line's shape — so the pair
     reaches the Corrections page's Lately list on this PC too. A phone's
@@ -395,9 +398,9 @@ def remote_line(row: dict, device_name: str) -> str:
     when = _parse_iso(row.get("ts")) or datetime.now(timezone.utc)
     local = when.astimezone()
     stamp = local.strftime("%Y-%m-%d %H:%M:%S") + f",{local.microsecond // 1000:03d}"
-    kind = str(row.get("kind") or "dictation")
-    device = re.sub(r"\s*\|\s*", " ", str(device_name or "another PC")).strip()[:40]
-    engine = re.sub(r"\s*\|\s*", " ", str(row.get("engine") or "")).strip()
+    kind = _field(row.get("kind") or "dictation")
+    device = _field(device_name or "another PC")[:40]
+    engine = _field(row.get("engine") or "")
     if row.get("source") == CLOUD_SOURCE:
         engine = CLOUD_ENGINE + engine
     seconds = row.get("seconds")
@@ -405,7 +408,19 @@ def remote_line(row: dict, device_name: str) -> str:
     text = str(row.get("text") or "")
     if kind == "learned" and row.get("raw") and " || " not in text:
         text = f"{row['raw']} || {text}"
-    return f"{stamp} | REMOTE | {kind} | {device} | {engine} | {secs} | {text}"
+    import history
+    return history.one_line(stamp, f"REMOTE | {kind} | {device} | {engine} | {secs} | {text}")
+
+
+def _field(value) -> str:
+    """A middle field of a REMOTE line: the device's name and the engine are
+    plain text on the server (devices.name, history.engine), so a pipe, a
+    line break, a control or an invisible mark in them must not move a
+    field or start a line. Each is a space; runs of space are one."""
+    import unicodedata
+    text = "".join(" " if c == "|" or unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp")
+                   else c for c in str(value))
+    return re.sub(r"\s+", " ", text).strip()
 
 
 # ---------------------------------------------------------------- cursors

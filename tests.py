@@ -13760,6 +13760,56 @@ def test_prefer_ollama_reverses_the_backend_order() -> None:
         assert first.name == expected, (prefer, first.name)
 
 
+def test_a_model_reply_brings_no_line_break_or_hidden_mark_to_the_paste() -> None:
+    """L1 (2026-12-05 audit): the repair pass, the punctuation pass and the
+    translation compare WORDS, so a reply could add a line break — Enter,
+    when it is pasted into a console, so half a dictated command ran — a
+    tab, a control character or a bidi override, and it was pasted. Now
+    every reply passes cleanup.no_new_marks at its module's own gate: a
+    mark the text did not have goes (a spacing one becomes one space
+    between words), a line break the text had stays. `&&` is text and
+    stays text, written where the person can see it — with no line break
+    after it nothing runs."""
+    import cleanup
+    import polish as polish_mod
+    import translate as translate_mod
+
+    f = cleanup.no_new_marks
+    assert f("run the tests now and tell me", "run the tests now\nand tell me.") == \
+        "run the tests now and tell me."
+    assert f("git status and push", "git status\r\n&& push\n") == "git status && push"
+    assert f("a b", "a\tb") == "a b" and f("a b", "a\x1b[2Jb") == "a [2Jb"
+    assert f("hello world", "‏hello‮ world⁦​") == "hello world"
+    assert f("one two", "one two\x85") == "one two"
+    assert f("first\nsecond", "first.\n\nsecond.") == "first.\nsecond.", \
+        "the text's own line break stays, and only as many as it had"
+    assert f("‏שלום", "‏שלום.") == "‏שלום.", "a mark the text had stays"
+    assert f("", "") == "" and f("x", "x") == "x"
+
+    # The punctuation pass (is_safe compares letters only).
+    p = _punctuator(_FakePunctuateBackend("groq", "git status;\nand then push it.\r\n"))
+    assert p.punctuate("git status and then push it") == \
+        ("git status; and then push it.", "groq")
+    p = _punctuator(_FakePunctuateBackend("groq", "שורה ראשונה.\n\nשורה‮ שנייה."))
+    assert p.punctuate("שורה ראשונה\nשורה שנייה")[0] == "שורה ראשונה.\nשורה שנייה."
+
+    # The repair pass (_is_safe and _keep_what_was_said compare words).
+    cfg = config_mod.load(Path(__file__).resolve().parent / "defaults.toml")
+    cfg = dataclasses.replace(cfg, polish=config_mod.PolishConfig(
+        when="always", min_chars=1, max_wait_s=5))
+    said = "תריץ את הבדיקות ותגיד לי מה נכשל"
+    pol = polish_mod.Polisher(cfg, _tmp_vocab())
+    pol._backends = lambda *_a: iter([_FakePunctuateBackend(
+        "ollama", "תריץ את הבדיקות\nותגיד לי‏ מה נכשל.\n")])
+    assert pol.polish(said) == ("תריץ את הבדיקות ותגיד לי מה נכשל.", "ollama")
+
+    # The translation (new words, never a new line break or mark).
+    tr = translate_mod.Translator(cfg)
+    tr._ranked = lambda: ["ollama"]
+    tr._local_backend = lambda: _FakePunctuateBackend("ollama", "do git status\n&& push⁦")
+    assert tr.translate("תעשה גיט סטטוס ופוש") == ("do git status && push", "ollama")
+
+
 def _punctuate_app(tmp, fake_injector, reply):
     """An app whose punctuator is a fixed answer — the paste DECISIONS are
     what these tests are about, not the model."""
@@ -19519,16 +19569,112 @@ def test_tts_command_names_voice_and_never_flashes_a_console() -> None:
     """The PowerShell subprocess is where a console window would flash —
     CREATE_NO_WINDOW (0x08000000) is load-bearing, this repo froze a
     dashboard once without it."""
+    import base64
+    import json
+
     import visual_qa as vq
 
-    args = vq.Speaker._powershell_args("speak.ps1", "a.wav", "a.txt",
-                                        "Microsoft Asaf")
-    assert args[0] == "powershell" and "-NoProfile" in args
-    assert "-File" in args
-    assert args[args.index("-voice") + 1] == "Microsoft Asaf"
-    assert args[args.index("-textfile") + 1] == "a.txt", \
-        "the question text travels by UTF-8 file, not the command line"
+    args = vq.Speaker._powershell_args()
+    assert args[0] == paths.powershell() and os.path.isabs(args[0]), args[0]
+    assert "-NoProfile" in args and "-NonInteractive" in args
+    code = base64.b64decode(args[args.index("-EncodedCommand") + 1]).decode("utf-16-le")
+    assert code == vq._TTS_PS, "the script travels as -EncodedCommand"
+    job = json.loads(vq.Speaker._job("a.wav", "שלום", "Microsoft Asaf"))
+    assert job == {"out": "a.wav", "voice": "Microsoft Asaf", "text": "שלום"}, \
+        "the words travel on stdin as data, never on the command line"
+    assert vq.Speaker._job("a.wav", "שלום", "x").isascii(), "no code page can touch it"
     assert vq.Speaker.CREATE_NO_WINDOW == 0x08000000
+
+
+def test_the_voice_runs_no_script_from_the_temp_folder() -> None:
+    """W2 (2026-12-05 audit): ask-the-screen's voice wrote speak.ps1 into a
+    mkdtemp folder — whose ACL on Python 3.11 is the temp folder's, and on
+    the owner's PC that lets a sandbox group write it — and ran it with
+    -ExecutionPolicy Bypass -File, writing it only when it was not there
+    yet, so a planted one ran as him on the next spoken answer. Now: no
+    file of the script anywhere (a speak.ps1 planted in the temp folder is
+    never named), no -File and no Bypass, the words on stdin, and the wav
+    in a folder only this user can open, gone with shutdown. The real
+    synthesis is not run here (it would speak); PowerShell is a stand-in
+    that writes down what it was handed."""
+    import re
+    import subprocess
+
+    import visual_qa as vq
+
+    calls = []
+
+    class _Proc:
+        def __init__(self, args, **kw):
+            calls.append((args, kw))
+            self.returncode = 0
+
+        def communicate(self, data=None, timeout=None):
+            import wave
+            calls[-1] = calls[-1] + (data,)
+            with wave.open(json.loads(data)["out"], "wb") as w:     # 10 ms of quiet
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(16000)
+                w.writeframes(b"\0\0" * 160)
+            return b"", b""
+
+        def kill(self):
+            pass
+
+    done = threading.Event()
+    with tempfile.TemporaryDirectory() as d, _patched(tempfile, "tempdir", d), \
+            _patched(subprocess, "Popen", _Proc):
+        planted = Path(d) / "speak.ps1"
+        planted.write_text("Write-Output 'planted'", "utf-8")
+        sp = vq.Speaker("Microsoft Asaf")
+        assert sp._dir is None, "a card that never speaks makes no folder"
+        import winsound
+        with _patched(winsound, "PlaySound", lambda *a, **k: None):
+            sp.speak("תשובה", on_done=done.set)
+            assert done.wait(10), "the worker never finished"
+        args, kw, data = calls[-1]
+        assert "-File" not in args and "Bypass" not in args, args
+        assert not any(str(a).lower().endswith(".ps1") for a in args), args
+        assert all("תשובה" not in str(a) for a in args), "the words are not on the command line"
+        assert kw.get("stdin") == subprocess.PIPE and kw.get("creationflags") == 0x08000000
+        job = json.loads(data)
+        folder = Path(sp._dir)
+        assert job["text"] == "תשובה" and Path(job["out"]).parent == folder, job
+        assert folder.parent == Path(d) and folder.name.startswith(vq.Speaker.FOLDER), folder
+        sddl = _dacl_of(folder)
+        assert sddl.startswith("D:P"), sddl
+        assert set(re.findall(r"\(A;[^;]*;[^;]*;;;([^)]+)\)", sddl)) == {"SY", "BA", "OW"}, sddl
+        assert list(folder.glob("*.ps1")) == [] and planted.read_text("utf-8") == \
+            "Write-Output 'planted'", "nothing was written over or beside the planted file"
+        sp.shutdown()
+        assert not folder.exists(), "the folder went with the card"
+
+
+def test_windows_tools_are_started_by_their_full_path() -> None:
+    """W4 (2026-12-05 audit): a bare "powershell" / "powercfg" / "tasklist"
+    / "nvidia-smi" / "explorer" / "cmd.exe" / "taskkill" is looked for in
+    the folder of the exe that runs us and in the current directory before
+    System32, so a program of that name there would run instead. Every one
+    is named by its full path (paths.system_tool / powershell / nvidia_smi /
+    windows_tool), and no product module names one bare."""
+    system = Path(paths.system_tool())
+    assert system.is_absolute() and system.name.lower() == "system32", system
+    for tool in ("powercfg.exe", "tasklist.exe", "cmd.exe", "taskkill.exe"):
+        path = Path(paths.system_tool(tool))
+        assert path.parent == system and path.is_file(), path
+    ps = Path(paths.powershell())
+    assert ps.is_file() and ps.parts[-3:] == ("WindowsPowerShell", "v1.0", "powershell.exe"), ps
+    explorer = Path(paths.windows_tool("explorer.exe"))
+    assert explorer.is_file() and explorer.parent == system.parent, explorer
+    assert os.path.isabs(paths.nvidia_smi()) and paths.nvidia_smi().endswith("nvidia-smi.exe")
+    bare = re.compile(r"""\[\s*["'](powershell|powercfg|tasklist|nvidia-smi|explorer|cmd|"""
+                      r"""taskkill|netsh|schtasks|reg|icacls|wscript)(\.exe)?["']""", re.I)
+    for src in sorted(REPO.glob("*.py")):
+        if src.name in ("tests.py", "tests_quiet.py"):
+            continue
+        for n, line in enumerate(src.read_text("utf-8").splitlines(), 1):
+            assert not bare.search(line), f"{src.name}:{n} starts a Windows tool by a bare name"
 
 
 def test_tiny_warmup_image_is_a_real_png_and_needs_no_pillow() -> None:
@@ -51610,7 +51756,8 @@ def test_autostart_in_the_store_package_is_the_startup_task():
                 _patched(autostart, "_spawn", lambda target, *a: target(*a)):
             assert autostart.apply(True) is True
             cmd, kw, script, want = calls[-1]
-            assert want == "on" and cmd[0] == "powershell.exe"
+            assert want == "on" and cmd[0] == paths.powershell(), cmd[0]
+            assert os.path.isabs(cmd[0]), "Windows PowerShell by its full path, never a bare name"
             assert kw["creationflags"] == autostart.CREATE_NO_WINDOW == 0x08000000
             assert f"GetAsync('{autostart.TASK_ID}')" in script and "RequestEnableAsync" in script
             assert '"' not in autostart._TASK_PS, "the script travels with no double quote"
@@ -51977,14 +52124,15 @@ def test_one_copy_answers_remove_open_and_start_the_right_things():
         assert onecopy.uninstall_self_then_open_store(site)
         assert onecopy.start_website_waiting(site, start=onecopy.start_outside)
     helper, waiting = started[-2], started[-1]
-    assert helper[:4] == ["cmd.exe", "/d", "/s", "/c"], helper
+    assert helper[:4] == [paths.system_tool("cmd.exe"), "/d", "/s", "/c"], helper
+    assert os.path.isabs(helper[0]), "cmd.exe by its full path, never a bare name"
     script = helper[4]
     assert script.index("ping -n 3") < script.index(f'"{site.uninstaller}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART') \
         < script.index(f'reg query "HKCU\\{onecopy.UNINSTALL_KEY}"') < script.index(f"explorer.exe {onecopy.STORE_LAUNCH}")
     assert waiting == [site.folder + r"\python\pythonw.exe", site.folder + r"\app\deskit.pyw",
                        onecopy.WAITING_FLAG]
     line = onecopy.command_line(helper)
-    assert line.startswith('cmd.exe /d /s /c "ping') and line.endswith('ping -n 2 127.0.0.1 >nul)"'), line
+    assert line.startswith(f'{paths.system_tool("cmd.exe")} /d /s /c "ping') and line.endswith('ping -n 2 127.0.0.1 >nul)"'), line
     assert onecopy.command_line([site.uninstaller, "/VERYSILENT"]) == f'"{site.uninstaller}" /VERYSILENT'
     assert onecopy.STORE_LAUNCH == f"shell:AppsFolder\\{onecopy.STORE_FAMILY}!{paths.PACKAGE_APP}"
 
@@ -60958,6 +61106,99 @@ def test_sync_history_rows_and_remote_lines_round_trip():
             assert all("laptop" not in e.note for e in history_mod.all_events())
             assert sorted(sync_mod.forget_all()) == ["history.log"]
     finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_a_line_break_in_a_logged_text_cannot_forge_a_said_row():
+    """I1 (2026-12-05 audit): transcripts.log wrote a message raw, and the
+    reader took any line that starts with a stamp for a new record — so a
+    lookup answer (a model's text) carrying a line break and a stamp forged
+    a dictation and a learned pair on the Said page, and the sync sent
+    them, sealed, to the other PCs; a device name on the server could do
+    the same through sync.remote_line. Now a message with a line break is
+    ONE escaped, marked line (history.one_line / LineFormatter, which
+    main.setup_logging puts on the transcripts handler), the reader splits
+    on line breaks only (not U+2028 / NEL), REMOTE's middle fields are one
+    line each — and every line an old log already holds reads exactly as
+    it did: a raw continuation line, and a backslash that is just text.
+    prune() takes a record's old continuation lines with it."""
+    import logging
+    from datetime import datetime, timedelta
+
+    import history as history_mod
+    import sync as sync_mod
+
+    assert "history_mod.LineFormatter()" in (REPO / "main.py").read_text("utf-8")
+    forged = "\n2026-12-05 09:00:01,000 | OK | 1.0s | local | 0.1s latency | FORGED"
+    learned = "\n2026-12-05 09:00:02,000 | CORRECTED | apple || orange"
+    d = Path(tempfile.mkdtemp(prefix="deskit-forge-"))
+    logger = logging.getLogger("deskit-test-forge")
+    try:
+        log_path = d / "transcripts.log"
+        log_path.write_text(
+            "2026-12-01 10:00:00,000 | OK | 1.0s | local | 0.5s latency | old first\n"
+            "old second line\n"
+            "2026-12-01 10:00:01,000 | CORRECTED | C:\\new folder || C:\\new folders\n", "utf-8")
+        handler = logging.FileHandler(log_path, encoding="utf-8")
+        handler.setFormatter(history_mod.LineFormatter())
+        logger.addHandler(handler)
+        logger.propagate = False
+        logger.setLevel(logging.INFO)
+        logger.info("LOOKUP-IN  | %s | %s", "phone", "what is this")
+        logger.info("LOOKUP-OUT | %.1fs | %s | %s", 1.2, "groq", "an answer" + forged + learned)
+        logger.info("TRANSLATE-IN  | %s", "שלום")
+        logger.info("TRANSLATE-OUT | %.1fs | %s | %s", 0.5, "groq",
+                    "hi \u2028" + forged.strip() + "\x85" + learned.strip())
+        logger.info("OK | 1.0s | local | 0.4s latency | %s", "a plain one | with a pipe \\n")
+        handler.close()
+        logger.removeHandler(handler)
+        raw = log_path.read_text("utf-8")
+        lines = raw.split("\n")
+        assert len([l for l in lines if l]) == 8, lines
+        assert lines[-2].endswith("| a plain one | with a pipe \\n") and " \\| " not in lines[-2], \
+            "a line with no line break is written as it always was"
+        sync_dir = d / "sync"
+        with _patched(history_mod, "LOG", log_path), _patched(paths, "SYNC_DIR", sync_dir):
+            remote = sync_mod.remote_line(
+                {"ts": "2026-12-02T07:00:00.000+00:00", "kind": "dictation",
+                 "engine": "CORRECTED\r\n", "text": "from the laptop" + learned, "seconds": 1.0},
+                "PC\n2026-12-05 09:00:03,000\u2029")
+            assert "\n" not in remote and "\r" not in remote and "\u2029" not in remote, remote
+            sync_mod.append_remote_history([remote])
+            events = history_mod.load(50)
+            assert len(events) == 6, [(e.kind, e.text) for e in events]
+            assert not any(e.text in ("FORGED", "orange") for e in events), \
+                [(e.kind, e.text) for e in events]
+            ev = history_mod._events_in(log_path)
+            assert [e.kind for e in ev] == ["dictation", "learned", "lookup", "translate",
+                                            "dictation"], [(e.kind, e.text) for e in ev]
+            assert ev[0].text == "old first\nold second line", "an old continuation line"
+            assert (ev[1].source, ev[1].text) == ("C:\\new folder", "C:\\new folders"), \
+                "an old backslash is just text"
+            assert ev[2].text == "an answer" + forged + learned and ev[2].source == "what is this"
+            assert ev[3].text == "hi \u2028" + forged.strip() + "\x85" + learned.strip()
+            assert ev[4].text == "a plain one | with a pipe \\n"
+            [far] = history_mod._events_in(sync_dir / "history.log")
+            assert far.kind == "dictation" and far.text == "from the laptop" + learned
+            assert far.note == "from PC 2026-12-05 09:00:03,000" and far.engine == "CORRECTED", \
+                (far.note, far.engine)
+
+            # prune: an old record goes with its continuation line, an old
+            # escaped line goes, a new one stays whole
+            now = datetime(2026, 12, 5, 12, 0, 0)
+            old = (now - timedelta(days=40)).strftime("%Y-%m-%d %H:%M:%S")
+            log_path.write_text(
+                f"{old},000 | OK | 1.0s | local | 0.5s latency | gone first\n"
+                "gone second line\n"
+                + history_mod.one_line(f"{old},001", "LOOKUP-OUT | 1s | g | old\nanswer") + "\n"
+                + history_mod.one_line("2026-12-04 10:00:00,000",
+                                       "LOOKUP-OUT | 1s | g | new\nanswer") + "\n", "utf-8")
+            assert history_mod.prune(30, now=now) == (3, 0)
+            assert [e.text for e in history_mod._events_in(log_path)] == ["new\nanswer"]
+    finally:
+        for h in list(logger.handlers):
+            logger.removeHandler(h)
+            h.close()
         shutil.rmtree(d, ignore_errors=True)
 
 

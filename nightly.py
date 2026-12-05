@@ -643,8 +643,9 @@ def _kill(proc) -> None:
     of the suite through CreateProcessW on a desktop of its own, so
     terminating the process we launched would leave that child running
     the tests with nobody watching it."""
+    import paths       # here, not at the top: a full path, never a bare name
     try:
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+        subprocess.run([paths.system_tool("taskkill.exe"), "/PID", str(proc.pid), "/T", "/F"],
                        capture_output=True,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW",
                                              0))
