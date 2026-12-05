@@ -261,6 +261,28 @@ HOOK_ROUTES: dict[str, str] = {r: LOOPBACK_ROUTES[r] for r in ("/health", "/noti
 GET_ROUTES: frozenset[str] = frozenset({"/health", "/api/version", "/review"})
 #: The one route open without the bearer on the loopback door.
 OPEN_ROUTES: frozenset[str] = frozenset({"/health"})
+#: This PC's own names, as a Host header gives them (any port). Without the
+#: bearer, the loopback door answers only a request that names one of them.
+LOOPBACK_NAMES: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def loopback_host(value: str | None) -> bool:
+    """Is a Host header one of this PC's own names, with or without a port?
+    No header at all is a client that is not a browser (HTTP/1.0); an
+    empty one, a name, a LAN address or a malformed port is not."""
+    if value is None:
+        return True
+    v = value.strip().lower()
+    if v.startswith("["):                      # [::1] or [::1]:port
+        end = v.find("]")
+        host, port = (v[1:end], v[end + 1:]) if end > 0 else ("", "")
+        if port and not (port.startswith(":") and port[1:].isascii() and port[1:].isdigit()):
+            return False
+    else:
+        host, sep, port = v.partition(":")
+        if sep and not (port.isascii() and port.isdigit()):
+            return False
+    return host in LOOPBACK_NAMES
 
 #: The phone door's one route that takes a body still being spoken
 #: (PHONE_LINK_PLAN.md stage 2): a chunked POST the keyboard writes while the
@@ -750,6 +772,26 @@ class _Handler(BaseHTTPRequestHandler):
     def _route(self) -> str:
         return self.path.split("?", 1)[0].rstrip("/") or "/"
 
+    def _from_here(self) -> bool:
+        """Did this request come from a program on this PC rather than a
+        web page? Answers 403 itself when not. A browser always names the
+        host it thinks it reached, and a page it runs says where it came
+        from: a Host that is not one of this PC's own names (DNS
+        rebinding) or any Origin at all is a page, and a page has no
+        business here (2026-12-05 audit N1: /health told any site the
+        version). A request with the bearer is let through whatever it
+        says: no page holds the token, and the keyboard's pasted line
+        reaches this door through `tailscale serve`, which keeps the
+        tailnet name in Host (an emulator's host address is the same
+        case: whatever Host it names, the bearer is what lets it in)."""
+        if loopback_host(self.headers.get("Host")) and self.headers.get("Origin") is None:
+            return True
+        if self._authorised():
+            return True
+        log.debug("loopback door: refused a request from a web page")
+        self._json(403, {"error": "not from this PC"})
+        return False
+
     def _answers(self) -> dict[str, str]:
         """What this door answers, as things stand now."""
         return LOOPBACK_ROUTES if self.server.switch() else HOOK_ROUTES
@@ -757,6 +799,8 @@ class _Handler(BaseHTTPRequestHandler):
     # -- routes --
 
     def do_GET(self) -> None:
+        if not self._from_here():
+            return
         route = self._route()
         if route not in self._answers() or route not in GET_ROUTES:
             # `/` (the retired web page) and `/app.apk` land here too.
@@ -778,6 +822,8 @@ class _Handler(BaseHTTPRequestHandler):
             raise
 
     def do_POST(self) -> None:
+        if not self._from_here():
+            return
         route = self._route()
         if route not in self._answers() or route in GET_ROUTES:
             self._json(404, {"error": "not found"})
@@ -810,6 +856,11 @@ class _PhoneHandler(_Handler):
         return PHONE_ROUTES
 
     def _authorised(self) -> bool:
+        return True
+
+    def _from_here(self) -> bool:
+        # The phone comes from the network on purpose, by the PC's own
+        # address; the handshake that proved its certificate is the gate.
         return True
 
     def do_POST(self) -> None:

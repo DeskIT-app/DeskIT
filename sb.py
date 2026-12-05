@@ -1178,6 +1178,12 @@ class _Callback(http.server.BaseHTTPRequestHandler):
             self.send_response(404)
             self.end_headers()
             return
+        if not self._the_browser_coming_back():
+            # Not the sign-in ending: a page that found the port. It does
+            # not get to end the wait with an error of its own (audit N3).
+            self.send_response(403)
+            self.end_headers()
+            return
         if query.get("code"):
             type(self).result = {"code": query["code"]}
             page = signin_page(True)
@@ -1192,13 +1198,40 @@ class _Callback(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _the_browser_coming_back(self) -> bool:
+        """The redirect we asked for is a top-level navigation to exactly
+        http://127.0.0.1:<port>/cb: it names that host, carries no Origin
+        (a GET navigation never does), and a browser that says how it
+        fetched says "navigate". A page's fetch, image or rebound name
+        fails one of the three."""
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host != f"127.0.0.1:{self.server.server_port}":
+            return False
+        if self.headers.get("Origin") is not None:
+            return False
+        mode = self.headers.get("Sec-Fetch-Mode")
+        return mode is None or mode.strip().lower() == "navigate"
+
     def log_message(self, *_args) -> None:                   # quiet
         pass
 
 
+class _CallbackServer(http.server.HTTPServer):
+    """The one-shot listener's socket, this process's alone. HTTPServer
+    sets SO_REUSEADDR, and on Windows that let a second socket — another
+    account's — bind the same 127.0.0.1 port beside it (audit N3, probed
+    2026-12-05); SO_EXCLUSIVEADDRUSE, as server._Server explains, refuses
+    the second bind instead. net.py sets it: only net.py touches `socket`."""
+    allow_reuse_address = False
+
+    def server_bind(self) -> None:
+        net.bind_alone(self.socket)
+        super().server_bind()
+
+
 def _listen(timeout_s: float) -> tuple[http.server.HTTPServer, str]:
     """Bind the callback on a free loopback port; the redirect URL."""
-    server = http.server.HTTPServer(("127.0.0.1", 0), _Callback)
+    server = _CallbackServer(("127.0.0.1", 0), _Callback)
     server.timeout = timeout_s
     _Callback.result = {}
     return server, f"http://127.0.0.1:{server.server_port}/cb"
