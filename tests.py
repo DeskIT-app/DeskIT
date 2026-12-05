@@ -61819,6 +61819,82 @@ def test_migration_0012_caps_the_report_files_and_narrows_the_grants():
     assert "0012_the_report_files_have_a_ceiling.sql" in readme and "account full: reports" in readme
 
 
+def test_migration_0013_counts_the_report_files_when_storage_writes_them():
+    """0013 (review of the audit, X1), static; its proof on the live project
+    was one transaction that ended in ROLLBACK. 0012's ceiling sat in the
+    insert POLICY, which Storage reads before an upload and as the caller,
+    from committed rows only, while the file's row is written later by
+    Storage's own role: uploads started together, a signed URL and a copy
+    all passed. 0013 adds a BEFORE INSERT trigger on storage.objects for
+    `reports` that locks the account (two int4 keys, apart from Storage's
+    one-bigint name locks) BEFORE it counts, in VOLATILE functions (a fresh
+    snapshot after the lock), adds the file's own size, and refuses as 0012
+    does. The numbers are 0012's FILE CEILINGS, written once: the policy's
+    function asks the new one and holds none of its own. Who is anonymous
+    comes from auth.users at the write (the token there is the service
+    role's) and from the token at the policy. Nothing else moves: no
+    policy, table, grant to a request role or delete."""
+    mig = REPO / "supabase" / "migrations"
+    old = (mig / "0012_the_report_files_have_a_ceiling.sql").read_text("utf-8").replace("\r\n", "\n")
+    sql = (mig / "0013_the_report_files_are_counted_one_at_a_time.sql").read_text("utf-8").replace("\r\n", "\n")
+    block = old[old.index("-- BEGIN FILE CEILINGS"):old.index("-- END FILE CEILINGS")]
+    rows = dict((who, (int(n), int(b))) for who, n, b in
+                re.findall(r"^--   (signed in|anonymous)\s+(\d+)\s+(\d+)$", block, re.M))
+
+    def body(name):
+        part = sql[sql.index(f"create or replace function private.{name}("):]
+        head, inner, _tail = part.split("$$", 2)
+        return head, inner
+
+    # the numbers, once: 0012's block in the one function both callers use
+    head, check = body("report_files_check")
+    assert "(account uuid, anonymous boolean, adding bigint)" in head and "returns boolean" in head
+    assert "volatile" in head and "security definer" in head and "set search_path = ''" in head
+    assert (f"max_n bigint := case when anonymous then {rows['anonymous'][0]} "
+            f"else {rows['signed in'][0]} end;") in check
+    assert (f"max_b bigint := case when anonymous then {rows['anonymous'][1]} "
+            f"else {rows['signed in'][1]} end;") in check
+    assert "from storage.objects o" in check and "o.name like account::text || '/%'" in check
+    assert "o.metadata ->> 'size'" in check, "Storage's own number, never the client's"
+    assert "if n >= max_n or b >= max_b or b + coalesce(adding, 0) > max_b then" in check
+    assert "errcode = '42501'" in check and "message = 'account full: reports'" in check
+    assert "public." not in check
+    # the policy's function: 0012's name and checks, no numbers of its own
+    head, room = body("report_files_room")
+    assert "(bucket text)" in head and "stable" in head and "security definer" in head \
+        and "set search_path = ''" in head
+    assert "if bucket is distinct from 'reports' then" in room and "if uid is null then" in room
+    assert "return private.report_files_check(uid," in room
+    assert "coalesce((claims ->> 'is_anonymous')::boolean, false)" in room
+    assert not re.search(r"\b(60|600|5000000|100000000)\b", room), "a second copy of the numbers"
+    assert "alter policy" not in sql and "create policy" not in sql, "the policy stays 0012's"
+    # the trigger: every role, reports only, the lock before the count
+    head, trig = body("report_file_counted")
+    assert "returns trigger" in head and "volatile" in head and "security definer" in head \
+        and "set search_path = ''" in head
+    lock = "perform pg_advisory_xact_lock(hashtext('deskit.reports'), hashtext(account::text));"
+    count = "perform private.report_files_check(account, coalesce(anon, false), file_bytes);"
+    assert lock in trig and count in trig and trig.index(lock) < trig.index(count)
+    assert "folder text := (storage.foldername(new.name))[1];" in trig
+    assert "select u.is_anonymous into anon from auth.users u where u.id = account;" in trig
+    assert "new.metadata ->> 'size'" in trig and "contentLength" not in trig
+    assert "if new.bucket_id is distinct from 'reports' then" in trig
+    assert ("drop trigger if exists reports_file_counted on storage.objects;\n"
+            "create trigger reports_file_counted before insert on storage.objects\n"
+            "  for each row when (new.bucket_id = 'reports')\n"
+            "  execute function private.report_file_counted();") in sql
+    # the 0008 rules: no request role may call the two new ones
+    for sig in ("private.report_files_check(uuid, boolean, bigint)", "private.report_file_counted()"):
+        assert f"revoke execute on function {sig} from public, anon, authenticated;" in sql, sig
+        assert f"grant execute on function {sig} to service_role;" in sql, sig
+    statements = "\n".join(line for line in sql.splitlines() if not line.lstrip().startswith("--"))
+    assert not re.search(r"\bto (public|anon|authenticated)\b", statements)
+    assert "delete from" not in statements.lower() and "drop table" not in statements.lower()
+    assert "create table" not in statements.lower() and "alter table" not in statements.lower()
+    readme = (REPO / "supabase" / "README.md").read_text("utf-8")
+    assert "0013_the_report_files_are_counted_one_at_a_time.sql" in readme
+
+
 def test_sync_vocab_merges_as_a_union_with_tombstones():
     """vocab_rows / merge_vocab / vocab_changed (D31): a union keyed by
     what was heard, the higher hits wins, the newer meant wins a tie, a
