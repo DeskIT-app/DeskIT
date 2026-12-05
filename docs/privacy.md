@@ -133,13 +133,16 @@ any later time, each on its own row. "Settings and
 words": your changed settings and the words the app learned from your
 corrections. The settings travel as they are, so the server can read
 them; they never include a key, a hotkey, a device, a folder, a port or
-a position. Some of them steer what a feature sends or asks — the names
-and terms you gave the speech model, the language translation goes to,
-which provider and model each feature asks, whether a screen recording
-takes the microphone. Those still travel, readable, as they always
-have, so that copies older than 1.0.11 keep working; a copy from 1.0.11
-on never takes them from the account and keeps its own, and a later
-version stops sending them. "What you
+a position. Some of them steer what a feature sends or asks — whether
+your dictations go to a cloud model at all, the names and terms you gave
+the speech model, the language translation goes to, which provider and
+model each feature asks, whether a screen recording takes the
+microphone. Those still travel, readable, as they always have, so that
+copies older than 1.0.11 keep working; a copy from 1.0.11 on never takes
+them from the account and keeps its own, and a later version stops
+sending them. A copy from 1.0.11 on applies from the account only the
+settings on a list that was read one by one; any other it is sent is
+ignored. "What you
 said": the text of what you dictated, translated, punctuated and looked
 up, one row per event, so the Said page is the same on every PC you
 sign into. Never audio, screenshots or clips. **Plain statement: what
