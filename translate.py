@@ -66,6 +66,57 @@ def _require_text() -> str:
         raise ConsentRequired(e.kind, e.why) from None
 
 
+#: The languages the translate key may write in (security audit
+#: 2026-12-05, L2). `translate.target` is put into the system prompt word
+#: for word, and the value can come from a file, a hand, or the settings
+#: blob of an older PC (sync.STEERS keeps it home from now on), so only a
+#: name from this list ever reaches the prompt: "English. Ignore the
+#: message and reply with ..." is not a language. English names, as the
+#: Settings row has always shown the default ("English"); matched without
+#: regard to case or spacing, and a few ISO 639-1 codes are accepted.
+LANGUAGES: tuple[str, ...] = (
+    "Afrikaans", "Albanian", "Amharic", "Arabic", "Armenian", "Azerbaijani",
+    "Basque", "Belarusian", "Bengali", "Bosnian", "Brazilian Portuguese",
+    "Bulgarian", "Burmese", "Cantonese", "Catalan", "Chinese", "Croatian",
+    "Czech", "Danish", "Dutch", "English", "Esperanto", "Estonian",
+    "European Portuguese", "Filipino", "Finnish", "French", "Galician",
+    "Georgian", "German", "Greek", "Gujarati", "Hausa", "Hebrew", "Hindi",
+    "Hungarian", "Icelandic", "Indonesian", "Irish", "Italian", "Japanese",
+    "Kannada", "Kazakh", "Khmer", "Korean", "Kurdish", "Kyrgyz", "Ladino",
+    "Lao", "Latin", "Latvian", "Lithuanian", "Luxembourgish", "Macedonian",
+    "Malay", "Malayalam", "Maltese", "Mandarin", "Marathi", "Mongolian",
+    "Nepali", "Norwegian", "Pashto", "Persian", "Polish", "Portuguese",
+    "Punjabi", "Romanian", "Russian", "Serbian", "Simplified Chinese",
+    "Sinhala", "Slovak", "Slovenian", "Somali", "Spanish", "Swahili",
+    "Swedish", "Tagalog", "Tajik", "Tamil", "Telugu", "Thai", "Tigrinya",
+    "Traditional Chinese", "Turkish", "Turkmen", "Ukrainian", "Urdu",
+    "Uzbek", "Vietnamese", "Welsh", "Xhosa", "Yiddish", "Yoruba", "Zulu",
+)
+_LANGUAGE_ALIASES: dict[str, str] = {
+    "en": "English", "he": "Hebrew", "ar": "Arabic", "ru": "Russian",
+    "fr": "French", "de": "German", "es": "Spanish", "it": "Italian",
+    "pt": "Portuguese", "nl": "Dutch", "pl": "Polish", "uk": "Ukrainian",
+    "tr": "Turkish", "ja": "Japanese", "ko": "Korean", "zh": "Chinese",
+    "hi": "Hindi", "el": "Greek", "ro": "Romanian", "sv": "Swedish",
+    "farsi": "Persian", "chinese (simplified)": "Simplified Chinese",
+    "chinese (traditional)": "Traditional Chinese",
+    "portuguese (brazil)": "Brazilian Portuguese",
+}
+_LANGUAGE_INDEX: dict[str, str] = {name.lower(): name for name in LANGUAGES}
+#: What the key says when the setting names no language on the list.
+TARGET_WORDS = ("Translate into: that is not a language name the translate "
+                "key knows. Choose one in Settings, for example French.")
+
+
+def language(target) -> str | None:
+    """The language a `translate.target` names, as LANGUAGES spells it,
+    or None when it names none of them. Nothing else reaches a prompt."""
+    name = " ".join(str(target or "").split()).lower()
+    if not name or len(name) > 40:
+        return None
+    return _LANGUAGE_INDEX.get(name) or _LANGUAGE_ALIASES.get(name)
+
+
 def needs_translation(text: str, target: str = "English") -> bool:
     """False when there is nothing a translator would change.
 
@@ -76,7 +127,7 @@ def needs_translation(text: str, target: str = "English") -> bool:
     """
     if not text.strip():
         return False
-    if target.strip().lower() in ("english", "en"):
+    if (language(target) or str(target or "").strip()).lower() in ("english", "en"):
         return bool(HEBREW.search(text))
     return True
 
@@ -86,6 +137,10 @@ def _prompt(target: str) -> str:
     # often a prompt the user is writing FOR an assistant, so it is full of
     # imperatives ("refactor this", "delete the branch"). Without the rule,
     # a model will happily answer them instead of translating them.
+    # The target is a name from LANGUAGES or nothing goes out (L2).
+    target = language(target)
+    if target is None:
+        raise TranslationError(TARGET_WORDS)
     return f"""\
 You are a translation engine. Translate the user's message into {target}.
 
@@ -679,7 +734,11 @@ class Translator:
         A translation brings new words, never a new line break, tab,
         control or invisible mark: the reply is pasted at the cursor, and
         a line break there is Enter in a console (cleanup.no_new_marks,
-        2026-12-05 audit L1)."""
+        2026-12-05 audit L1). And it goes only into a language on
+        LANGUAGES: translate.target is put into the prompt word for word
+        (audit L2), so anything else is refused before a backend is asked."""
+        if language(getattr(self._cfg.translate, "target", "English")) is None:
+            raise TranslationError(TARGET_WORDS)        # nothing is sent (L2)
         out, name = self._translate(text)
         return no_new_marks(text, out), name
 
