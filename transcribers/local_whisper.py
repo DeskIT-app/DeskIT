@@ -116,13 +116,13 @@ EARLY_MARGIN_S = 3.0       # ...and the audio after it VAD needs to agree
 
 # THE ENGLISH ROUTE'S SECOND LOOK (2026-12-05). The detector is the general
 # model's detect_language, and over a short Hebrew question it can be sure
-# of English: "מה המצב?" (2.8 s, the installed 1.0.10 at 16:05) scored en
+# of English: a two-word Hebrew question (2.8 s, the installed 1.0.10) scored en
 # 0.835 against the 0.80 bar, went to the general model in English, and
 # that model, with nothing English to write, copied a learned term out of
 # the hotword prompt: "1.0.8" was pasted, at word probabilities 0.00, 0.03,
 # 0.17. Replayed on the live models: without the hotwords the English route
-# wrote "moment of" (0.13, 0.56), with every term but that one "מרמט תבי"
-# after a loop (0.27, 0.29); the Hebrew model wrote "מה המצב?" at 0.99 and
+# wrote "moment of" (0.13, 0.56), with every term but that one, Hebrew-letter junk
+# after a loop (0.27, 0.29); the Hebrew model wrote the question right at 0.99 and
 # 1.00, with and without them. A second one in the same week: a 2.0 s
 # Hebrew word at en 0.82, which he corrected by hand.
 #

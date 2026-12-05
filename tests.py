@@ -4615,11 +4615,11 @@ def _second_look_rig(en_words, he_words, en_lp=-1.3, he_lp=-0.4,
 # the question at 0.99.
 _COPIED_TERM = [("1", 0.56, 0.98, 0.0), (".0", 0.98, 1.16, 0.03),
                 (".8", 1.16, 1.26, 0.166)]
-_HEBREW_QUESTION = [(" מה", 0.56, 1.02, 0.991), (" המצב?", 1.02, 1.36, 0.998)]
+_HEBREW_QUESTION = [(" שלום", 0.56, 1.02, 0.991), (" לכולם?", 1.02, 1.36, 0.998)]
 
 
 def test_an_english_route_the_general_model_doubts_goes_to_hebrew() -> None:
-    """2026-12-05: "מה המצב?" (2.8 s) was detected English at 0.835, the
+    """2026-12-05: a two-word Hebrew question (2.8 s) was detected English at 0.835, the
     general model wrote the learned term "1.0.8" at p 0.00-0.17, and that
     was pasted. The detector's English is now looked at once more: words
     the general model doubts (EN_DOUBT_P) send the recording to the Hebrew
@@ -4629,13 +4629,13 @@ def test_an_english_route_the_general_model_doubts_goes_to_hebrew() -> None:
     import types
 
     t, calls = _second_look_rig(_COPIED_TERM, _HEBREW_QUESTION)
-    assert t.transcribe(RIFF) == "מה המצב?"
+    assert t.transcribe(RIFF) == "שלום לכולם?"
     assert [c[0] for c in calls] == ["detect", "en", "he"], calls
     assert calls[2] == ("he", "he", "1.0.8"), calls   # the live settings
 
     t, calls = _second_look_rig(_COPIED_TERM, _HEBREW_QUESTION)
     head = types.SimpleNamespace(language="en", windows=[], end_s=0.0)
-    assert t.transcribe_with_head(RIFF, head) == "מה המצב?"
+    assert t.transcribe_with_head(RIFF, head) == "שלום לכולם?"
     assert [c[0] for c in calls] == ["en", "he"], calls
 
 
