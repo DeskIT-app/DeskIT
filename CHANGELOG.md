@@ -12,6 +12,10 @@ owner speaking ("on my first update", "I asked"), never "the owner" or
 "his" (his word, 2026-09-21, on reading 1.0.2's notes on GitHub).
 `test_the_release_notes_are_english_only` holds both rules.
 
+## 1.0.12
+
+A long dictation on my phone away from home comes back from my own PC again. When I am not on my home Wi-Fi, the phone sends my recording to my PC through my account while I am still speaking, and every one of mine that ran a minute or more lost pieces on the way: the PC took a moment where nothing had arrived yet for a broken connection, dropped it for five seconds, and missed what the phone sent meanwhile. The phone then waited, gave up on my PC and sent the recording to the cloud, so the text came about ten seconds after I let go, without my learned words. Now the PC reads on in that moment, nothing is lost, and the text comes from my PC in a second or two, as it does at home.
+
 ## 1.0.11
 
 DeskIT no longer ends a dictation with words I never said. Since 1.0.9 it leaves out a "thank you very much" the speech model writes over the silence after I stop talking, but the model does not always put such words on the silence: twice in one evening it put them on the last fading moment of my own last word, once a "thank you very much" and once a "right", and DeskIT kept both. Another time it took away an invented "billion shekels" and left the "1.5" in front of it. Now words the model squeezed onto the very end of the sound, with no sound of their own, go too, and so does a word before them that the model was unsure of and that sits on silence. Words I really say stay: in every recording I could check, mine and public ones, it took none of them. As before, every word left out is written to the transcripts.log file in DeskIT's data folder.

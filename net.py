@@ -835,13 +835,46 @@ class Socket:
 
     # -- in
     def _read_more(self, timeout_s: float) -> bool:
-        """More bytes into the buffer; False on a timeout."""
+        """More bytes into the buffer; False on a timeout — and on a TLS
+        read that met its deadline with a record half in, which _ssl
+        calls SSLWantReadError and which is the same thing."""
         self._sock.settimeout(timeout_s)
         try:
             chunk = self._sock.recv(65536)
         except socket.timeout:
             return False
         except OSError as e:
+            # A TLS read cut by its own deadline is a timeout, whatever
+            # _ssl calls it (2026-12-07). Python 3.11 on Windows keeps
+            # _ssl's deadline on GetTickCount64, whole milliseconds in
+            # 15.6 ms ticks, and recv_text's 1.0 s is exactly 64 of them:
+            # when the deadline's own tick lands while a TLS record is half
+            # in, the time left is exactly 0, _ssl reads 0 as a socket that
+            # does not block, and raises "The operation did not complete
+            # (read)" instead of a timeout. As a NetError it dropped the
+            # account's live socket for 5 s, and every relay piece sent in
+            # that gap was lost: 3 of 3 streamed relay dictations of a
+            # minute or more (Dev 11-28, Production 12-07 twice) lost pieces
+            # and left the PC's road; 12-07's two landed from the cloud
+            # 10 s after the release. The phone sends a piece every 3.0 s
+            # and sb reads with recv_text(1.0), so the third deadline after
+            # a piece falls on the next one, mid-record. Reproduced on
+            # loopback with this class on the shipped 3.11.9: 70 of 70 with
+            # exactly 0 ms left; 0.5 ms more on the timeout gave 0 in 120 s
+            # against 56. Read as "no data yet", 203 of 203 messages of
+            # 128 KB arrived byte-exact across 69 of them: the half record
+            # waits inside OpenSSL, the half frame in _buf. It cannot spin
+            # (each one spent its whole timeout) and it hides no dead
+            # socket: a close is b"" or a close frame, a reset
+            # ConnectionResetError, a TLS end SSLEOFError or
+            # SSLZeroReturnError. WANT_WRITE is the same deadline met by a
+            # read that had to write (TLS 1.3 can). _send keeps both as a
+            # NetError: a send that did not finish in its time already is
+            # one, as socket.timeout, and this socket sends small frames.
+            import ssl
+
+            if isinstance(e, (ssl.SSLWantReadError, ssl.SSLWantWriteError)):
+                return False
             raise NetError(str(e) or type(e).__name__) from e
         if not chunk:
             raise NetError("the server closed the websocket")
