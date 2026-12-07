@@ -195,18 +195,30 @@ def human_time(seconds: float) -> str:
 
 def running_for(seconds: float) -> str:
     """The bar's word for how long the app has been up, in plain rounded
-    words: "on for 2 days", never "up 60h 22m" (the 2026-11-09 audit:
-    the minutes were the developer's). Rounded DOWN — "2 days" is a
-    floor that stays true for the whole of the third."""
+    words: "2 days", never "up 60h 22m" (the 2026-11-09 audit: the
+    minutes were the developer's). Rounded DOWN — "2 days" is a floor
+    that stays true for the whole of the third.
+
+    SHORT, because it shares the state chip with the state's word: the
+    chip is a fixed 208 px (bplus.css .chip, so nothing in the bar moves
+    when the state changes), which leaves 160 px for the word, a 10 px
+    gap and this. "on for 59 minutes" (99 px) beside "Locked on" ran the
+    two together as "Locked onon for 59 minutes" (his 1.0.11 screenshot,
+    2026-12-06), and beside "Transcribing" (79 px, the widest word in
+    LOOKS) it spilled out of the chip. Measured in the desk's own page
+    (Rubik, 12 px): "just started" 65 px, "59 min" 39, "23 hours" 50,
+    "99 days" 44 — each fits beside "Transcribing" with the gap, and the
+    meta, not the word, gives way with an ellipsis if one ever does
+    not."""
     seconds = int(max(0, seconds))
     if seconds < 120:
         return "just started"
     if seconds < 3600:
-        return f"on for {seconds // 60} minutes"
+        return f"{seconds // 60} min"
     hours = seconds // 3600
     if hours < 48:
-        return "on for an hour" if hours == 1 else f"on for {hours} hours"
-    return f"on for {seconds // 86400} days"
+        return "1 hour" if hours == 1 else f"{hours} hours"
+    return f"{seconds // 86400} days"
 
 
 #: What the learned words the decoder is handed (vocab's hotwords) are

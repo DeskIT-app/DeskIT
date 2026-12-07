@@ -12,6 +12,10 @@ owner speaking ("on my first update", "I asked"), never "the owner" or
 "his" (his word, 2026-09-21, on reading 1.0.2's notes on GitHub).
 `test_the_release_notes_are_english_only` holds both rules.
 
+## 1.0.12
+
+The state at the top of the desk no longer runs its two words together. While I dictated it said "Locked onon for 50 minutes": the words for how long DeskIT has been on had grown too long for the space beside the state. They are short now, "50 min", "23 hours", "2 days", there is always a gap between the two, and if one ever does not fit it is cut short with "…" instead of touching the state or spilling out of the box.
+
 ## 1.0.11
 
 DeskIT no longer ends a dictation with words I never said. Since 1.0.9 it leaves out a "thank you very much" the speech model writes over the silence after I stop talking, but the model does not always put such words on the silence: twice in one evening it put them on the last fading moment of my own last word, once a "thank you very much" and once a "right", and DeskIT kept both. Another time it took away an invented "billion shekels" and left the "1.5" in front of it. Now words the model squeezed onto the very end of the sound, with no sound of their own, go too, and so does a word before them that the model was unsure of and that sits on silence. Words I really say stay: in every recording I could check, mine and public ones, it took none of them. As before, every word left out is written to the transcripts.log file in DeskIT's data folder.
