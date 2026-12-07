@@ -12,6 +12,10 @@ owner speaking ("on my first update", "I asked"), never "the owner" or
 "his" (his word, 2026-09-21, on reading 1.0.2's notes on GitHub).
 `test_the_release_notes_are_english_only` holds both rules.
 
+## 1.0.12
+
+DeskIT pastes my dictation the moment the speech model is done: the cloud fix before the paste is now off unless I turn it on. With a Groq key, every dictation used to wait for a cloud model to fix the words it thought the speech model had misheard. I measured what that cost on December 6. Over 328 dictations on 1.0.11 the text landed a median of 1.40 seconds after I let go of the key, and 2.30 seconds for the slowest tenth; 258 of them waited for Groq. With the fix off, on the same speech model, it was 0.80 and 1.20 seconds. The wait did not buy better text either: in one dictation of three minutes, the fix wrote three of the five mistakes I could see, over words the speech model had right. Fixes still come, after the paste and only with my yes: the second reading still proposes them on a card, and nothing in my text changes until I accept. The switch is Fix misheard words with a model, under Settings > Dictation: if I had picked Always or Only taught words there, DeskIT keeps it, and that is where I turn the fix back on.
+
 ## 1.0.11
 
 DeskIT no longer ends a dictation with words I never said. Since 1.0.9 it leaves out a "thank you very much" the speech model writes over the silence after I stop talking, but the model does not always put such words on the silence: twice in one evening it put them on the last fading moment of my own last word, once a "thank you very much" and once a "right", and DeskIT kept both. Another time it took away an invented "billion shekels" and left the "1.5" in front of it. Now words the model squeezed onto the very end of the sound, with no sound of their own, go too, and so does a word before them that the model was unsure of and that sits on silence. Words I really say stay: in every recording I could check, mine and public ones, it took none of them. As before, every word left out is written to the transcripts.log file in DeskIT's data folder.

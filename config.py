@@ -1112,11 +1112,18 @@ class PolishConfig:
     """The context pass — see polish.py.
 
     `when`:
-      never   — off.
+      never   — off. THE DEFAULT since 2026-12-06 (the owner's decision,
+                1.0.12): the released 1.0.11 under "cloud" pasted a median
+                1.40 s after the release, waiting on Groq for 258 of 328
+                dictations, against 0.80 s under "never" on the same
+                decoder, and the repair wrote 3 of the 5 visible errors
+                in one 184.6 s dictation (defaults.toml has the numbers).
+                The second reading (review.py) still proposes fixes after
+                the paste.
       known   — only when the transcript contains something you have
                 corrected before. Keeps most dictations fast and misses
                 most repairs; the setting to reach for if the wait bites.
-      cloud   — THE DEFAULT (the owner's decision, 2026-09-19): a cloud
+      cloud   — the default from 2026-09-19 to 1.0.11: a cloud
                 backend (Groq, ~0.3 s) repairs before the paste; the local
                 model does not hold the paste — the text lands at once and
                 the local repair follows as a proposal on the second
@@ -1126,7 +1133,7 @@ class PolishConfig:
                 ~5 s on every paste, earned when it fires (17.9% -> 13.9%
                 WER on the corrected clips, 3 better and 0 worse).
     """
-    when: str = "cloud"
+    when: str = "never"
     # Below this a "sentence" is a phrase with no context to reason from,
     # which is precisely where a model starts inventing one.
     min_chars: int = 20
