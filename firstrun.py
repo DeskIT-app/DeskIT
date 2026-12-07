@@ -372,9 +372,12 @@ WORDS = {
                   "second reading, and Claude Code's last message for its card. "
                   "Settings > Privacy turns it off."),
     "cloud.free": "Free · no credit card",
-    "cloud.groq.unlocks": ("Fixes the words it misheard, puts in punctuation ({punctuate}) "
-                           "and translates what you select ({translate})."),
-    "cloud.groq.without": "Without it, what you say is pasted exactly as heard and those two keys do nothing.",
+    # Since 1.0.12 (polish.when = "never" by default) the key fixes no
+    # word before the paste: what it does for the words is the second
+    # reading's card after it (review.Reader asks Groq), yes only.
+    "cloud.groq.unlocks": ("Proposes fixes for misheard words on a card, puts in punctuation "
+                           "({punctuate}) and translates what you select ({translate})."),
+    "cloud.groq.without": "Without it, no model proposes fixes and those two keys do nothing.",
     "cloud.groq.terms": ('Groq: "not permitted to use Inputs or Outputs for training"; nothing kept '
                          'by default. 18+.'),
     "cloud.gemini.unlocks": "Translates what you select into English ({translate}) when Groq cannot answer.",

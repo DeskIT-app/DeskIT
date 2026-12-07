@@ -135,8 +135,8 @@ change here is written the moment you make it; **Settings > General** changes th
 Two cards, **Groq** and **Gemini**, one free key each (no credit card). Each card says what
 its key unlocks and what you do without it:
 
-- **Groq** fixes the words it misheard, puts in punctuation (Ctrl+F2) and translates what you
-  select (F8). Without it, what you say is pasted exactly as heard and those two keys do
+- **Groq** proposes fixes for misheard words on a card, puts in punctuation (Ctrl+F2) and
+  translates what you select (F8). Without it, no model proposes fixes and those two keys do
   nothing.
 - **Gemini** translates what you select (F8) when Groq cannot answer. Without it, Groq
   translates alone; with neither key, F8 does nothing.

@@ -76,9 +76,12 @@ DERIVED: dict[str, dict[str, object]] = {
         # NOT local.real_length: the model a stranger gets is not trained
         # for it (night10 untrained: +23-37% words wrong); it goes beside
         # a model that is, named by hand (night14b, 2026-10-25)
-        # the repair pass off (config refuses max_wait_s = 0 and an empty
-        # model name; "never" is its own switch), the small models named
-        # for the day Ollama turns up
+        # the repair pass off: "never" is the shipped default too since
+        # 2026-12-06 (1.0.12), so this line equals it now and changes
+        # nothing; it stays so the cpu tier does not depend on the
+        # default (config refuses max_wait_s = 0 and an empty model name;
+        # "never" is its own switch). The small models are named for the
+        # day Ollama turns up and the person picks "known" or "always"
         "polish.when": "never", "polish.ollama_model": "gemma3:4b",
         "lookup.model": "gemma3:4b", "visual_qa.ollama_model": "gemma3:4b",
         "visual_qa.ollama_timeout_s": 60, "translate.ollama_model": "llama3.2:3b",

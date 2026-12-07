@@ -16,7 +16,7 @@ which shows the consent card first. A key press never turns one on.
 
 | feature | what leaves this PC | to whom |
 |---|---|---|
-| Fix misheard words (the repair pass) | the text of what you just said — while you hold the key, stretches of it are sent before you release (rolling); up to 60 learned word pairs that appear in the text | Groq, under your Groq key (or Google under your Gemini key) |
+| Fix misheard words (the repair pass) | nothing: it is off unless you turn it on (**Settings > Dictation**, *Fix misheard words with a model*). On, the text of what you just said and up to 60 learned word pairs that appear in it | Groq, under your Groq key (or Google under your Gemini key) |
 | Punctuation, translation, lookup | the text or the selection | the same |
 | The second reading's cloud pass | every pasted dictation once more, in the background (the second reading is on by default) | the same |
 | The "Claude finished" card, if you connected Claude Code | the head and the tail of the message Claude Code finished with (up to 5,000 characters), so the card can say it in one sentence; never stored | Groq only |
