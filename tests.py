@@ -70278,8 +70278,8 @@ def test_web_desk_settings_writes_where_the_tk_desk_writes():
         assert ("option", {"name": "hint.enabled", "value": False}) in asked
         assert "pages" in answer["place"]
         assert not s.exists(), "the app writes the line while it runs, not the desk"
-        place.act("set", {"path": "polish.when", "value": "never"})
-        assert ("option", {"name": "polish.when", "value": "never"}) in asked
+        place.act("set", {"path": "polish.when", "value": "known"})
+        assert ("option", {"name": "polish.when", "value": "known"}) in asked
         place.act("set", {"path": "history.keep_days", "value": "12"})
         assert ("option", {"name": "history.keep_days", "value": 12}) in asked
         place.act("snip", False)
