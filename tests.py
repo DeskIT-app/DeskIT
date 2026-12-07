@@ -54811,6 +54811,214 @@ def test_net_websocket_is_the_one_door_for_the_live_channel():
         assert not re.search(r"^\s*(import|from)\s+(socket|ssl|websockets?)", src, re.M)
 
 
+class _ScriptedSock:
+    """A websocket's TLS socket played from a script, for net.Socket
+    alone: each recv takes the next step — bytes returned, or an
+    exception raised in their place — so a test meets a deadline with no
+    clock in it."""
+
+    def __init__(self, *steps):
+        self.steps = list(steps)
+        self.recvs = 0
+        self.sent: list[bytes] = []
+
+    def settimeout(self, _timeout_s):
+        pass
+
+    def recv(self, _n):
+        self.recvs += 1
+        step = self.steps.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        return step
+
+    def sendall(self, data):
+        self.sent.append(bytes(data))
+
+    def close(self):
+        pass
+
+
+def _ws_text_frame(data: bytes) -> bytes:
+    """One server text frame, unmasked, as Realtime sends it."""
+    import struct
+    if len(data) < 126:
+        return bytes([0x81, len(data)]) + data
+    if len(data) < 65536:
+        return bytes([0x81, 126]) + struct.pack("!H", len(data)) + data
+    return bytes([0x81, 127]) + struct.pack("!Q", len(data)) + data
+
+
+def test_a_tls_read_cut_by_its_deadline_is_no_data_yet_not_a_dropped_socket():
+    """2026-12-07, the relay's lost pieces: on Python 3.11 under Windows a
+    TLS read whose deadline lands exactly while a record is half in
+    raises SSLWantReadError, "The operation did not complete (read)",
+    and not a timeout. net.Socket took it for a dead socket, so the
+    account's live socket dropped for 5 s and the relay pieces sent in
+    that gap were lost: 3 of 3 streamed relay dictations of a minute or
+    more. Now it is what a timeout is: recv_text answers None, the half
+    frame stays in the buffer, the next read finishes it and the message
+    arrives whole. WANT_WRITE (a read that had to write) is the same.
+    Each costs one try, never a spin, and a socket that is really gone
+    is still a NetError: a close, a reset, a TLS end, a TLS failure.
+    Scripted, so no clock decides it."""
+    import socket
+    import ssl
+
+    import net as net_mod
+
+    message = json.dumps({"event": "broadcast", "payload": {"piece": "x" * 4096}})
+    frame = _ws_text_frame(message.encode("utf-8"))
+    cut = 1000
+    for nothing in (socket.timeout("timed out"),                       # the control
+                    ssl.SSLWantReadError(2, "The operation did not complete (read) (_ssl.c:2580)"),
+                    ssl.SSLWantWriteError(3, "The operation did not complete (write) (_ssl.c:2580)")):
+        kind = type(nothing).__name__
+        sock = _ScriptedSock(frame[:cut], nothing, frame[cut:])
+        ws = net_mod.Socket(sock, "realtime.test", "account", None)
+        try:
+            first = ws.recv_text(1.0)
+        except net_mod.NetError as e:
+            raise AssertionError(f"{kind} dropped the socket: {e}") from e
+        assert first is None and not ws.closed, (kind, first)
+        assert sock.recvs == 2, (kind, sock.recvs)                      # one try, no spin
+        assert ws._buf == frame[:cut], kind                             # the half frame kept
+        assert ws.recv_text(1.0) == message, kind                       # and finished, whole
+        assert sock.recvs == 3 and not sock.steps and ws.down == len(frame), kind
+        assert not ws._buf and not sock.sent, kind
+    for dead in (b"",                                                   # the server closed
+                 ConnectionResetError(10054, "An existing connection was forcibly closed "
+                                             "by the remote host"),
+                 ssl.SSLEOFError(8, "EOF occurred in violation of protocol (_ssl.c:2427)"),
+                 ssl.SSLZeroReturnError(6, "TLS/SSL connection has been closed (EOF) (_ssl.c:2427)"),
+                 ssl.SSLError(1, "[SSL: DECRYPTION_FAILED_OR_BAD_RECORD_MAC] decryption failed "
+                                 "or bad record mac (_ssl.c:2580)")):
+        sock = _ScriptedSock(frame[:cut], dead)
+        ws = net_mod.Socket(sock, "realtime.test", "account", None)
+        try:
+            ws.recv_text(1.0)
+        except net_mod.NetError:
+            pass
+        else:
+            raise AssertionError(f"{dead!r} was read as no data yet")
+        assert sock.recvs == 2 and not sock.steps, repr(dead)
+
+
+def test_a_real_tls_read_cut_mid_record_keeps_the_half_and_the_message_arrives_whole():
+    """The same over real TLS: OpenSSL at both ends of a socket pair, no
+    network. A record is sent half; the client's read meets a deadline of
+    exactly 0, played here by a timeout of 0, which _ssl's own select
+    reads the same way (PySSL_select: a timeout of 0 is a socket that
+    does not block), and the real SSLWantReadError comes out of _ssl with
+    the half record already taken off the socket into OpenSSL. recv_text
+    answers None, the rest arrives, and the message is whole, byte for
+    byte, in three records."""
+    import select
+    import socket
+    import ssl
+
+    import net as net_mod
+
+    with tempfile.TemporaryDirectory() as tmp:
+        chain = _a_phone(Path(tmp), "realtime")["chain"]
+        server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_ctx.load_cert_chain(str(chain))
+        server_ctx.num_tickets = 0            # after the handshake, only our records
+        client_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        client_ctx.check_hostname = False
+        client_ctx.verify_mode = ssl.CERT_NONE
+        near, far = socket.socketpair()
+        near.settimeout(5)
+        far.settimeout(5)
+        inc, out = ssl.MemoryBIO(), ssl.MemoryBIO()
+        server = server_ctx.wrap_bio(inc, out, server_side=True)
+
+        def handshake():
+            while True:
+                try:
+                    server.do_handshake()
+                    break
+                except ssl.SSLWantReadError:
+                    if out.pending:
+                        far.sendall(out.read())
+                    data = far.recv(65536)
+                    if not data:
+                        return
+                    inc.write(data)
+            if out.pending:
+                far.sendall(out.read())
+
+        shaking = threading.Thread(target=handshake, daemon=True)
+        shaking.start()
+        tls = client_ctx.wrap_socket(near, server_hostname="realtime.test")
+        try:
+            shaking.join(5)
+            assert not shaking.is_alive() and tls.version() == "TLSv1.3", tls.version()
+
+            class OnTheTick:
+                """The client's socket, whose first deadline is met on its
+                own tick: exactly 0 s left."""
+
+                def __init__(self):
+                    self.tick = True
+                    self.raised: list[BaseException] = []
+
+                def settimeout(self, timeout_s):
+                    tls.settimeout(0.0 if self.tick else timeout_s)
+                    self.tick = False
+
+                def recv(self, n):
+                    try:
+                        return tls.recv(n)
+                    except OSError as e:
+                        self.raised.append(e)
+                        raise
+
+                def sendall(self, data):
+                    tls.sendall(data)
+
+                def close(self):
+                    tls.close()
+
+            message = json.dumps({"event": "broadcast", "payload": {"piece": "y" * 40000}})
+            frame = _ws_text_frame(message.encode("utf-8"))
+            server.write(frame)
+            wire = out.read()
+            half = 2000                                   # inside the first 16 KB record
+            far.sendall(wire[:half])
+            assert select.select([tls], [], [], 5)[0]
+
+            def waiting() -> int:
+                return len(socket.socket.recv(tls, 65536, socket.MSG_PEEK))
+
+            assert _until(lambda: waiting() == half, 5), waiting()
+            sock = OnTheTick()
+            ws = net_mod.Socket(sock, "realtime.test", "account", None)
+            try:
+                first = ws.recv_text(5)
+            except net_mod.NetError as e:
+                raise AssertionError(f"the half record dropped the socket: {e}") from e
+            assert first is None and not ws.closed, first
+            assert [type(e) for e in sock.raised] == [ssl.SSLWantReadError], sock.raised
+            assert "did not complete (read)" in str(sock.raised[0]), sock.raised
+            try:                                          # the half left the socket for OpenSSL
+                socket.socket.recv(tls, 65536, socket.MSG_PEEK)
+            except BlockingIOError:
+                pass
+            else:
+                raise AssertionError("the half record was still on the socket")
+            far.sendall(wire[half:])
+            assert ws.recv_text(5) == message
+            assert ws.down == len(frame) and not ws._buf
+            assert len(sock.raised) == 1, sock.raised
+        finally:
+            for s in (tls, far):
+                try:
+                    s.close()
+                except OSError:
+                    pass
+
+
 def test_the_live_channel_pulls_what_the_other_pc_pushed_within_the_second():
     """sb's live channel (the owner, 2026-09-20: "I sync, and not two
     seconds pass and it is on the other app"): the thread joins the
