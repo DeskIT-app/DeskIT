@@ -113,7 +113,8 @@ takes that long to refuse a local port). The owner's decision:
     proposal beside the text is not a rewrite of it, which is what the
     old objection was about.
 
-`when = "cloud"` (the default) is that split; `kinds` on polish() is how
+`when = "cloud"` (the default until 1.0.11; "never" since 2026-12-06,
+see defaults.toml) is that split; `kinds` on polish() is how
 main.py asks for one side or the other — ("cloud",) in front of the paste,
 ("local",) from the second reading, and never both for one dictation.
 `when = "always"` is the old behaviour, every backend before the paste.
@@ -733,7 +734,7 @@ class Polisher:
 
     def before_paste_kinds(self):
         """Which backends may hold the paste, from `when`: none for
-        "never", the cloud ones for "cloud" (the default), all of them
+        "never" (the default), the cloud ones for "cloud", all of them
         (None) for "always" and "known"."""
         when = self._cfg.polish.when
         if when == "never":
