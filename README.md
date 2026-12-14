@@ -2,16 +2,19 @@
 
 <div dir="rtl">
 
-**הכתבה בעברית לחלונות שנשארת במחשב שלך.** ה־Win+H שעברית מעולם לא קיבלה.
+**הקלדה קולית בעברית בכל תוכנה ב־Windows, לא רק בתוך קלוד או ג'מיני. חינם.** ה־Win+H שעברית מעולם לא קיבלה.
 
 מחזיקים מקש, מדברים, משחררים — הטקסט העברי מופיע אצל הסמן, בכל חלון. התמלול רץ על
 המחשב שלך עם המודל העברי של ivrit.ai. הקול שלך נשאר במחשב הזה, אלא אם תוסיף אותו לדיווח על בעיה.
-התחברות שולחת את פרטי החשבון שלך; הסנכרון שולח את ההגדרות שלך. מילים שנלמדו, מה שאמרת ומפתחות ענן מסונכרנים נעולים, למכשירים שלך בלבד. כל דבר אחר שלך יוצא רק כשאתה מפעיל אותו בעצמך. אפשר לראות כל בקשה. קוד פתוח, Apache-2.0, חינם.
+התחברות שולחת את פרטי החשבון שלך; הסנכרון שולח את ההגדרות שלך. מילים שנלמדו, מה שאמרת ומפתחות ענן מסונכרנים נעולים, למכשירים שלך בלבד. כל דבר אחר שלך יוצא רק כשאתה מפעיל אותו בעצמך. אפשר לראות כל בקשה. קוד פתוח, Apache-2.0.
 
 ## להתקין
 
 - **[להוריד את המתקין](https://github.com/DeskIT-app/DeskIT/releases/latest/download/DeskIT-Setup.exe)** — `DeskIT-Setup.exe`, בערך 60 מגה־בייט
   ([דף הגרסה](https://github.com/DeskIT-app/DeskIT/releases/latest): ה־SHA-256, סריקת VirusTotal, ה־attestation). מותקן למשתמש שלך בלבד, בלי סיסמת מנהל.
+- **[דרך Microsoft Store](https://apps.microsoft.com/detail/9PCJJQV52NVZ)** — אותה אפליקציה, חתומה על ידי מיקרוסופט, בלי אזהרה של חלונות; החנות מעדכנת אותה.
+
+צריך חשבון גוגל כדי להיכנס: הוא שומר את המילים וההגדרות שלך בין המחשבים שלך.
 
 חלונות 10 (1809 ומעלה) או 11, 64 ביט. בהפעלה הראשונה אשף קצר ומודל העברית יורד פעם אחת
 (1.6 ג'יגה־בייט). כרטיס NVIDIA הופך את התמלול למיידי; בלעדיו זה עובד, לאט יותר.
@@ -49,16 +52,19 @@
 
 ---
 
-**Hebrew dictation for Windows that stays on your PC.** The Win+H that Hebrew never got.
+**Hebrew voice typing in every Windows program, not only inside Claude or Gemini. Free.** The Win+H that Hebrew never got.
 
 Hold a key, speak, release — the Hebrew text lands at your cursor in any window.
 Transcription runs on your machine with ivrit.ai's Hebrew model. Your voice stays on this PC, unless you add it to a problem report.
-Signing in sends your account details; the sync sends your settings. Learned words, what you said and cloud keys sync locked, for your devices only. Anything else of yours leaves only when you turn it on yourself. Every request can be seen. Open source, Apache-2.0, free.
+Signing in sends your account details; the sync sends your settings. Learned words, what you said and cloud keys sync locked, for your devices only. Anything else of yours leaves only when you turn it on yourself. Every request can be seen. Open source, Apache-2.0.
 
 ## Install
 
 - **[Download the installer](https://github.com/DeskIT-app/DeskIT/releases/latest/download/DeskIT-Setup.exe)** — `DeskIT-Setup.exe`, about 60 MB
   ([the release page](https://github.com/DeskIT-app/DeskIT/releases/latest): SHA-256, the VirusTotal scan, the attestation). Installs for your user only, no admin password.
+- **[From the Microsoft Store](https://apps.microsoft.com/detail/9PCJJQV52NVZ)** — the same app, signed by Microsoft, so Windows shows no warning; the Store keeps it updated.
+
+You need a Google account to sign in: it keeps your learned words and settings in step between your PCs.
 
 Windows 10 (1809+) or 11, 64-bit. The first start is a short wizard, and meanwhile DeskIT
 downloads the Hebrew model by itself, in the background (1.6 GB, once, from Hugging Face; on an

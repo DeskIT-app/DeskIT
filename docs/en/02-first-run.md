@@ -46,8 +46,8 @@ PC remembers you until you sign out, and the rest of the setup follows.
 
 **Used DeskIT before?** — **I have an account**. **Sign in with Google** with the account you
 used on the other PC, and that is all: your learned words, settings and what you said come
-down and DeskIT opens by itself — no microphone, sentence, keys or extras pages, only the downloads page if
-this PC still lacks something. The microphone and the keys are the usual ones until you
+down and DeskIT opens by itself — no microphone, sentence, keys or extras pages; whatever this PC still lacks
+downloads in the background. The microphone and the keys are the usual ones until you
 change them in Settings. What you said and your cloud keys are locked with a key only your
 own devices hold, so one more step: the page shows a ten-character code and waits; open the
 desk on your other PC, or DeskIT on your phone, where the same code shows. Press **Approve**
@@ -185,5 +185,5 @@ The hotkey to hold, and three switches asked once:
   the dot.
 - **Dictate from your phone** — off ([chapter 6](06-phone)).
 
-**Start** starts DeskIT and opens the desk. If you skipped the model, this page says so and
-Home has the download button.
+**Start** starts DeskIT and opens the desk. Whatever is still downloading goes on in the app,
+and Home says how far it is.

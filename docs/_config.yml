@@ -3,7 +3,7 @@
 # an English mirror (docs/en); the privacy policy and the terms are the two
 # pages beside them; docs/strings and docs/distplan are not part of the site.
 title: DeskIT
-description: Hebrew dictation for Windows that stays on your PC — the Win+H that Hebrew never got.
+description: Hebrew voice typing in every Windows program, not only inside Claude or Gemini. Free.
 baseurl: "/DeskIT"
 url: "https://deskit-app.github.io"
 lang: he
