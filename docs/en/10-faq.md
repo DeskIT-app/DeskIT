@@ -16,7 +16,7 @@ submission form (linked from the release page) and to us with the false-positive
 Comparable open-source dictation apps, signed ones included, get re-flagged on new releases.
 
 **Smart App Control blocks it.**
-Smart App Control allows only signed or Store apps. Use the Store build when it exists, or
+Smart App Control allows only signed or Store apps. Use the [Store build](https://apps.microsoft.com/detail/9PCJJQV52NVZ), or
 turn Smart App Control off — Windows lets you do that once.
 
 **The model download is stuck or failed.**
