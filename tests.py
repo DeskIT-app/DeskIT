@@ -53770,14 +53770,14 @@ def test_the_web_desk_notices_name_what_its_wheels_and_pages_carry():
     for heading in ("Microsoft Edge WebView2 SDK 1.0.3856.49 — inside the pywebview wheel",
                     ".NET Standard 2.0 facades for .NET Framework — inside the pythonnet wheel",
                     "proxy_tools 0.1.0 — a dependency of pywebview",
-                    "React 19.3.0, react-dom 19.3.0, scheduler 0.28.0 — in the web desk's pages"):
+                    "React 19.3.1, react-dom 19.3.1, scheduler 0.28.0 — in the web desk's pages"):
         assert heading in text, heading
     assert "Copyright (C) Microsoft Corporation. All rights reserved." in text
     assert "Copyright (c) .NET Foundation and Contributors" in text
     assert "Copyright (c) Meta Platforms, Inc. and affiliates." in text
     npm = json.loads((REPO / "web" / "package-lock.json").read_text("utf-8"))["packages"]
     assert [npm[f"node_modules/{p}"]["version"] for p in ("react", "react-dom", "scheduler")] == \
-        ["19.3.0", "19.3.0", "0.28.0"]
+        ["19.3.1", "19.3.1", "0.28.0"]
     import importlib.util
     spec = importlib.util.find_spec("webview")
     if spec is None:

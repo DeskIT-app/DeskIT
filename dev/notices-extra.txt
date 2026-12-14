@@ -264,7 +264,7 @@ Source: https://pypi.org/project/proxy_tools/0.1.0/
 https://github.com/jtushman/proxy_tools
 
 --------------------------------------------------------------------------------
-React 19.3.0, react-dom 19.3.0, scheduler 0.28.0 — in the web desk's pages
+React 19.3.1, react-dom 19.3.1, scheduler 0.28.0 — in the web desk's pages
 --------------------------------------------------------------------------------
 Bundled into app\web\dist\assets\index-<hash>.js by the build (npm ci
 from web\package-lock.json, then vite build); the bundler drops the
