@@ -31,9 +31,10 @@ and that question can only be answered against the sentence. Two kinds:
     .last_words, kept in the recording's sidecar as "words").
   - since 2026-09-19, THE LOCAL REPAIR MODEL'S READING as well: the
     context pass (polish.py) on the model on this PC, which used to hold
-    the paste 5-7 s and now runs here instead, behind it, under the
-    default `polish.when = "cloud"`. Its whole-sentence answer is diffed
-    against the pasted text into replacements and drops
+    the paste 5-7 s and now runs here instead, behind it, under
+    `polish.when = "cloud"` (the default until 1.0.11; under "never",
+    the default since 2026-12-06, it does not run). Its whole-sentence
+    answer is diffed against the pasted text into replacements and drops
     (changes_from_repair), and only for a dictation no cloud backend
     repaired before the paste (the sidecar's "repair" names who did).
 

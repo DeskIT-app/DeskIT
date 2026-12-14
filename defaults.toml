@@ -1811,12 +1811,27 @@ read_goal_hours = 3       # how much of your voice a fine-tune wants
 # rewrite on screen a few seconds later) and rejected because a sentence
 # that may still rewrite itself is one you cannot send; a proposal beside
 # the text is not a rewrite.
-when = "cloud"            # never | known | cloud | always
+when = "never"            # never | known | cloud | always
+                          # "never": no repair at all, the text is pasted
+                          # as the decoder heard it. THE DEFAULT since
+                          # 2026-12-06 (the owner's decision, 1.0.12).
+                          # Measured that day, release to paste: the
+                          # released 1.0.11 under "cloud", median 1.40 s
+                          # and p90 2.30 s over 328 dictations, 258 of
+                          # them waiting on Groq (median 0.70 s); the Dev
+                          # copy under "never", 0.80 s and 1.20 s; the
+                          # decoder the same in both (0.37 vs 0.38 s).
+                          # And the wait did not buy accuracy: in one
+                          # 184.6 s dictation the repair wrote 3 of the 5
+                          # visible errors over words the decoder had
+                          # right. Fixes still come, after the paste and
+                          # only with a yes: the second reading's card
+                          # ([review] enabled) is not this switch.
                           # "cloud": a cloud backend (a Groq key + consent)
                           # repairs before the paste; the local model
                           # proposes after it, on the second reading's card
                           # ([review] enabled — off, it does not run at
-                          # all). THE DEFAULT.
+                          # all). The default from 2026-09-19 to 1.0.11.
                           # "always": every backend before the paste, the
                           # local one included — the pass earns its wait
                           # when it fires (17.9% -> 13.9% WER on the

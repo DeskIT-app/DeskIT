@@ -6,16 +6,18 @@ lang: he
 <section class="hero hero-center" markdown="0">
 <div>
 <img class="mark" src="assets/icon.png" alt="DeskIT" width="72" height="72">
-<p class="eyebrow">קוד פתוח · Apache-2.0 · חינם</p>
-<h1>הכתבה בעברית לחלונות שנשארת במחשב שלך.</h1>
+<p class="eyebrow">קוד פתוח · Apache-2.0</p>
+<h1>הקלדה קולית בעברית בכל תוכנה ב־Windows, לא רק בתוך קלוד&nbsp;או&nbsp;ג'מיני. חינם.</h1>
 <p class="lead">ה־Win+H שעברית מעולם לא קיבלה. מחזיקים מקש, מדברים, משחררים — הטקסט העברי מופיע אצל הסמן, בכל חלון.</p>
 <div class="buttons">
 <a class="btn primary" href="https://github.com/DeskIT-app/DeskIT/releases/latest/download/DeskIT-Setup.exe" download><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg>להוריד ל־Windows</a>
+<a class="btn" href="https://apps.microsoft.com/detail/9PCJJQV52NVZ">דרך <bdi>Microsoft Store</bdi></a>
 <a class="btn" href="he/quickstart">התחלה מהירה</a>
 <a class="btn" href="keyboard">המקלדת לטלפון</a>
 </div>
+<p class="meta">צריך חשבון גוגל כדי להיכנס: הוא שומר את המילים וההגדרות שלך בין המחשבים שלך.</p>
 <p class="meta"><bdi>Windows 10/11</bdi> · בלי סיסמת מנהל · <a href="https://github.com/DeskIT-app/DeskIT/releases/latest">הגרסה, ה־SHA-256 והסריקה</a></p>
-<p class="signing">חתימת קוד: עדיין אין, ולכן Windows מזהיר פעם אחת (<bdi>More info → Run anyway</bdi>) · <bdi><a href="https://github.com/DeskIT-app/DeskIT/blob/main/CODE_SIGNING_POLICY.md">Code signing policy</a></bdi></p>
+<p class="signing">חתימת קוד: עדיין אין, ולכן Windows מזהיר פעם אחת על ההורדה מכאן (<bdi>More info → Run anyway</bdi>); מ־<bdi>Microsoft Store</bdi> אין אזהרה · <bdi><a href="https://github.com/DeskIT-app/DeskIT/blob/main/CODE_SIGNING_POLICY.md">Code signing policy</a></bdi></p>
 <p class="meta update-note">יש לך DeskIT 1.0.8 או 1.0.9? הגרסאות האלה לא מצליחות לבדוק עדכונים בעצמן, אז צריך להתקין פעם אחת ידנית: מורידים את ההתקנה מכאן ומריצים אותה. ההגדרות, המילים וההיסטוריה שלך נשמרים.</p>
 </div>
 <figure class="shot"><img src="img/03-corrections.png" alt="השולחן של DeskIT: מה שמחכה לתשובה שלך, והמילים שלמד לשמוע כמוך" width="1160" height="720"></figure>
@@ -49,16 +51,18 @@ lang: he
 <section class="lang-split" id="english" lang="en" dir="ltr" markdown="0">
 <div class="hero">
 <div>
-<p class="eyebrow">Open source · Apache-2.0 · Free</p>
-<h1>Hebrew dictation for Windows that stays on your PC.</h1>
+<p class="eyebrow">Open source · Apache-2.0</p>
+<h1>Hebrew voice typing in every Windows program, not only inside Claude&nbsp;or&nbsp;Gemini. Free.</h1>
 <p class="lead">The Win+H that Hebrew never got. Hold a key, speak, release: the Hebrew text appears at the cursor, in any window.</p>
 <div class="buttons">
 <a class="btn primary" href="https://github.com/DeskIT-app/DeskIT/releases/latest/download/DeskIT-Setup.exe" download><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg>Download for Windows</a>
+<a class="btn" href="https://apps.microsoft.com/detail/9PCJJQV52NVZ">Microsoft Store</a>
 <a class="btn" href="en/quickstart">Quick start</a>
 <a class="btn" href="keyboard#english">The phone keyboard</a>
 </div>
+<p class="meta">You need a Google account to sign in: it keeps your learned words and settings in step between your PCs.</p>
 <p class="meta">Windows 10/11 · no administrator password · <a href="https://github.com/DeskIT-app/DeskIT/releases/latest">version, SHA-256, scan</a></p>
-<p class="signing">Code signing: not yet, so Windows warns once (More info → Run anyway) · <a href="https://github.com/DeskIT-app/DeskIT/blob/main/CODE_SIGNING_POLICY.md">Code signing policy</a></p>
+<p class="signing">Code signing: not yet, so Windows warns once on the download from here (More info → Run anyway); from the Microsoft Store there is no warning · <a href="https://github.com/DeskIT-app/DeskIT/blob/main/CODE_SIGNING_POLICY.md">Code signing policy</a></p>
 <p class="meta update-note">Have DeskIT 1.0.8 or 1.0.9? Those versions cannot look for updates by themselves, so install once by hand: download the installer here and run it. Your settings, words and history are kept.</p>
 </div>
 <div class="cards cards-stack">

@@ -7157,9 +7157,10 @@ class App:
         produced it", never "no transcript".
 
         Only the backends that may hold the paste are asked
-        (Polisher.before_paste_kinds — under the default `when =
-        "cloud"` the cloud ones; the local model proposes after the
-        paste instead, _local_repair). `receipt["by"]` is the backend
+        (Polisher.before_paste_kinds — none under the default `when =
+        "never"`; under "cloud" the cloud ones, and the local model
+        proposes after the paste instead, _local_repair). `receipt["by"]`
+        is the backend
         that answered, or None.
         """
         if receipt is not None:
@@ -7677,8 +7678,9 @@ class App:
         # = done and it will not move again.
         #
         # The owner's decision of 2026-09-19 keeps that contract and
-        # splits the pass by who answers (polish.py, `when = "cloud"`,
-        # the default): a CLOUD backend (~0.3 s) still repairs here, in
+        # splits the pass by who answers (polish.py, `when = "cloud"`, the
+        # default until 1.0.11; "never" since 2026-12-06 skips this pass
+        # entirely): a CLOUD backend (~0.3 s) still repairs here, in
         # front of the paste; the LOCAL model no longer holds it — the
         # text lands at once and the model's reading follows as a
         # PROPOSAL on the second reading's card (_local_repair, handed to

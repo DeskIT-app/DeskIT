@@ -229,8 +229,10 @@ body{background:var(--ground);color:var(--ink);
 .lamp.rec{background:var(--lamp-rec);box-shadow:0 0 0 3px var(--rec-ring), 0 0 14px 1px var(--rec-glow)}
 .lamp.write{background:var(--lamp-write);box-shadow:0 0 0 3px var(--write-ring), 0 0 14px 1px var(--write-glow)}
 .lamp.idle{background:var(--lamp-idle)}
-.chip .word{margin-left:11px;font-weight:var(--w-strong);font-size:13px;white-space:nowrap}
-.chip .meta{margin-left:auto;font-size:12px;color:var(--ink-3);white-space:nowrap}
+/* the chip stays 208 px in every state; the word keeps a real gap before the meta,
+   and the meta (deskweb.running_for: short words) is what gives way, never into the word */
+.chip .word{flex:none;margin:0 10px 0 11px;font-weight:var(--w-strong);font-size:13px;white-space:nowrap}
+.chip .meta{margin-left:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:var(--ink-3);white-space:nowrap}
 
 /* buttons: a quiet one is a pill of frost; the lit one is a soft luminous fill, lit from above */
 .btn{height:34px;display:inline-flex;align-items:center;gap:8px;padding:0 16px;border-radius:17px;
