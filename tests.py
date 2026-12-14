@@ -67877,7 +67877,7 @@ def test_the_web_desk_home_says_what_the_tk_home_says():
         bar = home["bar"]
         assert (bar["lamp"], bar["word"], bar["run"], bar["stop"], bar["screens"]) == \
             ("listen", "Listening", "Pause", True, "Screens off"), bar
-        assert bar["meta"] == "on for an hour", bar
+        assert bar["meta"] == "1 hour", bar
         assert home["dismiss_key"] == ["Ctrl", "Alt", "M"]
         assert home["unread"] == 2
         doors = {d["place"]: d["n"] for d in home["doors"]}
@@ -68127,7 +68127,42 @@ def test_the_web_desk_title_counts_only_what_asks_and_the_doors_move():
         assert settings_door["n"] == 3 and settings_door["note"].startswith("waiting there")
         assert [deskweb.asks(i) for i in items] == [True, True, False, True, False]
     assert [deskweb.running_for(s) for s in (30, 600, 3700, 7 * 3600, 60 * 3600 + 1320)] == [
-        "just started", "on for 10 minutes", "on for an hour", "on for 7 hours", "on for 2 days"]
+        "just started", "10 min", "1 hour", "7 hours", "2 days"]
+
+
+def test_the_bar_chip_keeps_its_two_labels_apart():
+    """His 1.0.11 screenshot (2026-12-06): "Locked onon for 50 minutes".
+    The chip is a fixed 208 px so nothing in the bar moves with the
+    state, which left 160 px for the word and the meta, and the only
+    space between them was the meta's auto margin, 0 once they did not
+    fit; nothing gave way, so they touched and spilled past the chip.
+    Now the word keeps a gap of its own, the meta is what gives way (an
+    ellipsis, never into the word), and running_for's words are short
+    enough to stand beside "Transcribing", the widest word in LOOKS
+    (measured in the page: 79 px, against "just started" 65 px, the
+    longest meta, in the 150 px left beside the gap)."""
+    import deskweb
+
+    css = re.sub(r"/\*.*?\*/", "", (REPO / "web" / "src" / "bplus.css").read_text("utf-8"),
+                 flags=re.S)
+
+    def rule(selector: str) -> str:
+        found = re.search(r"(?m)^" + re.escape(selector) + r"\{([^}]*)\}", css)
+        assert found, selector
+        return found.group(1)
+
+    assert "width:208px" in rule(".chip") and "flex:none" in rule(".chip")
+    word = rule(".chip .word")
+    assert "flex:none" in word, "the word must not be the one that gives way"
+    margin = re.search(r"margin:0 (\d+)px 0 \d+px", word)
+    assert margin and int(margin.group(1)) >= 8, word
+    meta = rule(".chip .meta")
+    for must in ("min-width:0", "overflow:hidden", "text-overflow:ellipsis", "white-space:nowrap"):
+        assert must in meta, must
+    said = {deskweb.running_for(s) for s in
+            [*range(0, 3600, 30), *range(3600, 48 * 3600, 600), *range(48 * 3600, 1000 * 86400, 86400)]}
+    assert not any(w.startswith("on for") for w in said), sorted(said)
+    assert max(map(len, said)) <= len("just started"), max(said, key=len)
 
 
 def test_the_web_desk_rest_of_the_day_is_today():
