@@ -319,8 +319,9 @@ def test_the_pages_say_what_really_leaves():
                             "a copy from 1.0.11 on never takes them from the account"),
         "docs/terms.md": ("Today DeskIT needs a signed-in account to dictate",),
         "packaging/store/justification.md": ("The app needs a DeskIT account",
-                                             "downloads the speech model (Hugging Face)"),
-        "README.md": ("DeskIT needs an account", "Hugging Face", "דסק-איט צריך חשבון"),
+                                             "downloads the speech model (DeskIT's release on GitHub)"),
+        "README.md": ("DeskIT needs an account", "from DeskIT's own release on GitHub",
+                      "דסק-איט צריך חשבון"),
         "docs/en/06-phone.md": ("people at Google may review it",),
         "docs/he/06-phone.md": ("ואנשים בגוגל עשויים לעבור עליה",),
         "docs/en/10-faq.md": ("DeskIT needs an account",),
@@ -330,6 +331,20 @@ def test_the_pages_say_what_really_leaves():
         page = text(rel)
         for phrase in phrases:
             assert phrase in page, f"{rel} does not say {phrase!r}"
+
+
+def test_the_store_justification_fits_partner_centers_box():
+    """Partner Center's runFullTrust box takes 500 characters and asks
+    again with every package (2026-12-15: the text kept for it was 1,600).
+    The short version in justification.md is one paragraph, so nothing is
+    added or lost in the paste, and it names the same four reasons as the
+    long one."""
+    page = (REPO / "packaging" / "store" / "justification.md").read_text("utf-8")
+    short = page.split("## Short (paste this)")[1].split("## Long")[0].strip()
+    assert 0 < len(short) <= 500, f"{len(short)} characters"
+    assert "\n" not in short, "the short version is one paragraph"
+    for reason in ("keyboard hook", "screen capture", "listener", "Windows Credential Manager"):
+        assert reason in short, reason
 
 
 def test_the_site_carries_a_content_policy():

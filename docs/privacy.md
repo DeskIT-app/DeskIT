@@ -279,10 +279,10 @@ and a fixed program name (`deskit/1.0`).
 On the first start, by itself and in the background, an installed copy
 downloads the parts it needs that are not on the PC yet: the Hebrew
 speech model (and, on a larger NVIDIA card, a second one for English)
-from Hugging Face (`huggingface.co` and its download hosts), and the
-libraries for screen recording and, on an NVIDIA card, NVIDIA's own
+from DeskIT's own release on GitHub (`github.com` and its download
+host; up to version 1.0.12, from Hugging Face), and the libraries for screen recording and, on an NVIDIA card, NVIDIA's own
 libraries from PyPI (`files.pythonhosted.org`). Each file is checked
-against a fixed hash before it is used. Hugging Face and PyPI see the
+against a fixed hash before it is used. GitHub and PyPI see the
 IP address, the same fixed program name and which files were asked
 for; nothing about you goes with them.
 

@@ -104,11 +104,13 @@ version, not ivrit.ai's.
 Training data: ivrit.ai's crowd-transcribe-v5
 (https://huggingface.co/datasets/ivrit-ai/crowd-transcribe-v5) and
 knesset-committees (https://huggingface.co/datasets/ivrit-ai/knesset-committees),
-by ivrit.ai, under the ivrit.ai licence (v2, 2024-10-01):
+by ivrit.ai, under the ivrit.ai License the two dataset cards name
+(https://www.ivrit.ai/en/the-license/):
 Creative Commons Attribution 4.0 International
 (https://creativecommons.org/licenses/by/4.0/) with ivrit.ai's terms
-that the data may be used only to train AI models or for academic
-research, and never for deep-fakes (https://www.ivrit.ai/en/the-license/).
+that the data may be used only to train AI models (or,
+in the licence's second version, for academic research) and never for
+deep-fakes.
 The datasets themselves are not distributed; the clips used were
 filtered and cut by DeskIT (knesset-committees: segments whose protocol
 text misses or adds at most one spoken word, joined into clips of up to

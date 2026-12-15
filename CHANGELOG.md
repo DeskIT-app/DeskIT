@@ -12,6 +12,12 @@ owner speaking ("on my first update", "I asked"), never "the owner" or
 "his" (his word, 2026-09-21, on reading 1.0.2's notes on GitHub).
 `test_the_release_notes_are_english_only` holds both rules.
 
+## 1.0.13
+
+On a PC with no NVIDIA card, a short dictation is now text in a second or two instead of about seven. The speech model inside DeskIT always listens to 30 seconds of audio, even when I said three — the rest is silence it still has to work through, and on a processor that silence was the whole wait: about seven seconds for any short sentence. On a PC like that, DeskIT now uses the same Hebrew model trained further to listen to a recording at its own length. I trained it on public Hebrew recordings only — ivrit.ai's crowd-transcribed speech and Knesset committee sessions, and none of my own — and on six public test sets it makes almost exactly as many mistakes as the model it comes from: 7,368 wrong words against 7,346. On four threads of my own processor a sentence of up to 5 seconds took about one second, up to 10 seconds under two, and up to 20 seconds about three. If DeskIT already runs on such a PC, nothing stops for the update: it goes on dictating with the model it has while the new one, 1.6 GB, comes down in the background, and uses the new one from the next start after that. A PC with a card is unchanged.
+
+Every speech model now comes from DeskIT's own page on GitHub. They used to come from Hugging Face, each from whoever published it; now all of them — the Hebrew model, the English detector and the new model for the processor — are files of one DeskIT release, models-1, and each file is checked against the size and SHA-256 fingerprint DeskIT ships with before it is used, as before. The two that came from Hugging Face are unchanged copies, so a PC that already has them downloads nothing again, and the credit for every model — ivrit.ai, OpenAI's Whisper and the author of the conversion — is in THIRD-PARTY-NOTICES.txt beside the app.
+
 ## 1.0.12
 
 The state at the top of the desk no longer runs its two words together. While I dictated it said "Locked onon for 50 minutes": the words for how long DeskIT has been on had grown too long for the space beside the state. They are short now, "50 min", "23 hours", "2 days", there is always a gap between the two, and if one ever does not fit it is cut short with "…" instead of touching the state or spilling out of the box.
