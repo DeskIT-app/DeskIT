@@ -1680,8 +1680,13 @@ def test_the_models_release_plans_by_default_and_uploads_only_a_prerelease():
     `upload` makes the release a PRE-RELEASE that is never latest (so the
     updater, winget.yml and store.yml never take it for an app release),
     uploads each file under its asset name, sends nothing twice, and
-    `check` then finds every asset at its size. SOURCES covers every
-    model of the shipped lock. GitHub is a fake here: nothing leaves."""
+    `check` then finds every asset. It is a DRAFT until every asset on
+    GitHub is the lock's, because the repository's releases are immutable
+    once published (2026-12-15: the first version published an empty
+    release and uploaded into it, which GitHub refuses). The fake refuses
+    it too. SOURCES covers every model of the shipped lock. GitHub is a
+    fake here: nothing leaves."""
+    import hashlib
     import json
     import subprocess
 
@@ -1690,23 +1695,33 @@ def test_the_models_release_plans_by_default_and_uploads_only_a_prerelease():
 
     assert set(models.read_lock()) == set(mr.SOURCES), "a shipped model has no source"
     calls: list[tuple] = []
-    gh_state = {"made": False, "assets": {}}
+    gh_state = {"made": False, "draft": False, "assets": {}, "spoil": False}
 
     def fake_gh(*args, check=True):
         calls.append(args)
         out, code = "", 0
         if args[:2] == ("release", "view"):
             if gh_state["made"]:
-                out = json.dumps({"tagName": "models-1", "isPrerelease": True, "isDraft": False,
-                                  "assets": [{"name": n, "size": s}
-                                             for n, s in gh_state["assets"].items()]})
+                out = json.dumps({"tagName": "models-1", "isPrerelease": True,
+                                  "isDraft": gh_state["draft"],
+                                  "assets": [{"name": n, "size": s, "digest": "sha256:" + h}
+                                             for n, (s, h) in gh_state["assets"].items()]})
             else:
                 code = 1
         elif args[:2] == ("release", "create"):
-            gh_state["made"] = True
-        elif args[:2] == ("release", "upload"):
-            staged = Path(args[3])
-            gh_state["assets"][staged.name] = staged.stat().st_size
+            gh_state["made"], gh_state["draft"] = True, "--draft" in args
+        elif args[:2] == ("release", "edit"):
+            assert "--draft=false" in args and "--prerelease" in args and "--latest=false" in args
+            gh_state["draft"] = False
+        elif args[:2] in (("release", "upload"), ("release", "delete-asset")):
+            assert gh_state["draft"], "a published release is immutable"
+            if args[1] == "delete-asset":
+                gh_state["assets"].pop(args[3])
+            else:
+                staged = Path(args[3])
+                body = staged.read_bytes() + (b"!" if gh_state["spoil"] else b"")
+                gh_state["assets"][staged.name] = (staged.stat().st_size,
+                                                   hashlib.sha256(body).hexdigest())
         return subprocess.CompletedProcess(args, code, out, "")
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -1740,16 +1755,39 @@ def test_the_models_release_plans_by_default_and_uploads_only_a_prerelease():
                 raise AssertionError("an upload went ahead over a file that is not the lock's")
             assert calls == [], "the refused upload asked GitHub something"
             (folder / "model.bin").write_bytes(b"w" * 10)
-            assert mr.main(["upload"]) == 0
-            made = [c for c in calls if c[:2] == ("release", "create")]
+            gh_state["spoil"] = True                 # GitHub stored other bytes
+            try:
+                mr.main(["upload"])
+            except SystemExit as err:
+                assert "stays a draft" in str(err), err
+            else:
+                raise AssertionError("a release that is not the lock's was published")
+            assert gh_state["draft"] and mr.main(["check"]) == 1
+            gh_state["spoil"] = False
+            first = [c for c in calls if c[:2] == ("release", "create")]
+            calls.clear()
+            assert mr.main(["upload"]) == 0          # goes on with the same draft
+            assert not gh_state["draft"]
+            assert not [c for c in calls if c[:2] == ("release", "create")]
+            assert calls.index(next(c for c in calls if c[1] == "edit")) \
+                > max(i for i, c in enumerate(calls) if c[1] == "upload")
+            made = first
             assert len(made) == 1 and "--prerelease" in made[0] and "--latest=false" in made[0], made
             assert "--target" in made[0] and "main" in made[0]
             sent = [Path(c[3]).name for c in calls if c[:2] == ("release", "upload")]
             assert sorted(sent) == ["test.ours-ct2.config.json", "test.ours-ct2.model.bin"], sent
             calls.clear()
             assert mr.main(["upload"]) == 0
-            assert not [c for c in calls if c[:2] in (("release", "upload"), ("release", "create"))]
+            assert not [c for c in calls if c[1] in ("upload", "create", "edit", "delete-asset")]
             assert mr.main(["check"]) == 0
+            (folder / "model.bin").write_bytes(b"z" * 10)        # a new model, the old release
+            assert mr.main(["lock"]) == 0
+            try:
+                mr.main(["upload"])
+            except SystemExit as err:
+                assert "immutable" in str(err), err
+            else:
+                raise AssertionError("a published release was asked to change")
 
 
 if __name__ == "__main__":

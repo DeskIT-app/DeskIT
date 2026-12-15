@@ -14,11 +14,16 @@ its size and its SHA-256 (models.py); this script is the owner's half:
         network.
     .venv\\Scripts\\python.exe dev\\models_release.py upload
         MERGE DAY ONLY, on the owner's yes: `plan` first (any mismatch
-        stops it), then the release made if it is not there — a
-        PRE-RELEASE that is never "latest", so the updater's
+        stops it), then the release made if it is not there — a DRAFT,
+        and a PRE-RELEASE that is never "latest", so the updater's
         releases/latest, winget.yml and store.yml never take it for an
-        app release — and every asset uploaded that is not there yet at
-        its size. Then `check`.
+        app release — and every asset uploaded that is not there yet.
+        Only when every asset on GitHub is the lock's (its size and the
+        SHA-256 GitHub itself computed) is the draft published, and then
+        `check`. The order is load-bearing: the repository has immutable
+        releases on, so what is published can never be added to, changed
+        or made again under the same tag. Stopped half way, run it again:
+        it goes on with the draft.
     .venv\\Scripts\\python.exe dev\\models_release.py check [--download]
         the release as GitHub serves it against the lock: every asset
         there at its size; with --download, every model fetched the way
@@ -269,6 +274,25 @@ def cmd_plan(args, overrides: dict[str, Path]) -> list[tuple[Path, str]]:
     return assets
 
 
+def mismatches(have: dict, lock: dict[str, models.Entry]) -> list[str]:
+    """Every file of the lock that the release `have` does not hold as the
+    lock has it: missing, another size, or another SHA-256 (the `digest`
+    GitHub computes on the asset it stored)."""
+    there = {a["name"]: a for a in have.get("assets") or []}
+    wrong = []
+    for repo, e in lock.items():
+        for name, (size, sha) in e.files.items():
+            asset = models.asset_name(repo, name)
+            got = there.get(asset)
+            if got is None:
+                wrong.append(f"{asset}: missing")
+            elif int(got.get("size") or 0) != size:
+                wrong.append(f"{asset}: {got.get('size')} bytes against {size}")
+            elif got.get("digest") and got["digest"].lower() != f"sha256:{sha}":
+                wrong.append(f"{asset}: {got['digest']} against sha256:{sha}")
+    return wrong
+
+
 def cmd_upload(args, overrides: dict[str, Path]) -> int:
     assets = cmd_plan(args, overrides)
     lock = models.read_lock()
@@ -278,18 +302,27 @@ def cmd_upload(args, overrides: dict[str, Path]) -> int:
         notes.write_text(release_notes(lock, args.release), encoding="utf-8")
         gh("release", "create", args.release, "--repo", REPO, "--target", "main",
            "--title", f"Speech models ({args.release})", "--notes-file", str(notes),
-           "--prerelease", "--latest=false")
-        print(f"made the release {args.release} (a pre-release, never latest)")
-        have = published(args.release) or {"assets": []}
+           "--draft", "--prerelease", "--latest=false")
+        print(f"made the release {args.release} (a draft pre-release, never latest)")
+        have = published(args.release) or {"assets": [], "isDraft": True}
     elif not have.get("isPrerelease"):
         raise SystemExit(f"{args.release} exists and is not a pre-release: winget.yml and "
                          "store.yml would take it for an app release — fix it by hand first")
-    there = {a["name"]: int(a.get("size") or 0) for a in have.get("assets") or []}
+    elif not have.get("isDraft"):
+        wrong = mismatches(have, lock)
+        if wrong:
+            raise SystemExit(f"{args.release} is published, and a published release here is "
+                             "immutable — other files are a new release (models.RELEASE, "
+                             "then `lock`):\n  " + "\n  ".join(wrong))
+        print(f"{args.release} is published already, with every file of the lock")
+        return cmd_check(args, overrides)
+    bad = {line.split(":", 1)[0] for line in mismatches(have, lock)}
+    there = {a["name"] for a in have.get("assets") or []}
     stage = Path(tempfile.mkdtemp(prefix="deskit-models-stage-"))
     try:
         for path, name in assets:
             size = path.stat().st_size
-            if there.get(name) == size:
+            if name in there and name not in bad:
                 print(f"there already: {name}")
                 continue
             if name in there:
@@ -305,6 +338,13 @@ def cmd_upload(args, overrides: dict[str, Path]) -> int:
             gh("release", "upload", args.release, str(staged), "--repo", REPO)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
+    wrong = mismatches(published(args.release) or {}, lock)
+    if wrong:
+        raise SystemExit(f"{args.release} stays a draft — it does not hold the lock's files "
+                         "(run `upload` again):\n  " + "\n  ".join(wrong))
+    gh("release", "edit", args.release, "--repo", REPO,
+       "--draft=false", "--prerelease", "--latest=false")
+    print(f"published {args.release}")
     return cmd_check(args, overrides)
 
 
@@ -314,19 +354,15 @@ def cmd_check(args, overrides: dict[str, Path]) -> int:
     if have is None:
         print(f"{args.release} is not published")
         return 1
-    there = {a["name"]: int(a.get("size") or 0) for a in have.get("assets") or []}
-    wrong = []
-    for repo, e in lock.items():
-        for name, (size, _sha) in e.files.items():
-            asset = models.asset_name(repo, name)
-            if there.get(asset) != size:
-                wrong.append(f"{asset}: {there.get(asset, 'missing')} against {size}")
+    wrong = mismatches(have, lock)
     if not have.get("isPrerelease"):
         wrong.append(f"{args.release} is not a pre-release")
+    if have.get("isDraft"):
+        wrong.append(f"{args.release} is still a draft — nobody can download it")
     if wrong:
         print("the release does not match models.lock:\n  " + "\n  ".join(wrong))
         return 1
-    print(f"{args.release}: every asset of models.lock there at its size")
+    print(f"{args.release}: every asset of models.lock there, size and SHA-256")
     if not args.download:
         return 0
     import paths
