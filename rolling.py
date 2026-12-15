@@ -102,6 +102,17 @@ MIN_TAIL_S = 2.0       # a tail shorter than this is decoded with the
 # recording would have shown it at that point.
 LEAD_S = 1.0
 EXT_S = 0.8
+# The early language check (Roller.decide): first asked once this much of
+# the recording exists — the release's decision reads 30 s of SPEECH, so
+# nothing shorter can answer — and again every DECIDE_EVERY_S of audio
+# until it does.
+DECIDE_FROM_S = 33.0
+DECIDE_EVERY_S = 5.0
+# ...and asked at most this many times: each try reads the whole recording
+# so far (VAD, no model), so a sparse one that never reaches 30 s of speech
+# would otherwise pay more on every try. Six reach 58 s of audio; past that
+# the release decides, as it always did.
+DECIDE_TRIES = 6
 
 
 @dataclass
@@ -125,6 +136,9 @@ class Window:
     # local model still owes this dictation its proposal (polish.py,
     # `when = "cloud"`).
     polished_by: str | None = None
+    # The words an invented ending took off this stretch's text (the tail
+    # only: local_whisper.invented_ending), "" when none.
+    dropped: str = ""
 
 
 @dataclass
@@ -133,6 +147,9 @@ class Head:
     order, and how far into the recording the last one reaches."""
     windows: list[Window]
     end_s: float
+    # The language, decided while the key was held (Roller.decide), or
+    # None: then the release decides on the whole recording, as always.
+    language: str | None = None
 
 
 def loud_level(peaks: Sequence[float]) -> float:
@@ -281,6 +298,16 @@ class Roller:
         self.windows: list[Window] = []
         self.decodes = 0
         self.busy_s = 0.0           # decoder time spent while recording
+        # The release's language decision made early: `decide(wav of the
+        # recording so far)` -> "he" / "en" / None (not enough speech yet),
+        # set by the owner after construction and asked from DECIDE_FROM_S
+        # of audio every DECIDE_EVERY_S until it answers ([local]
+        # early_language; LocalWhisperTranscriber.early_language says why
+        # the answer is the release's own).
+        self.decide: Callable[[bytes], str | None] | None = None
+        self.language: str | None = None
+        self._decide_at = DECIDE_FROM_S
+        self.decide_tries = 0
         self._stop = threading.Event()
         self._invalid = False
         self._thread = threading.Thread(target=self._run, daemon=True,
@@ -325,15 +352,19 @@ class Roller:
                 self._invalid = True
         if self._invalid or not self.windows:
             return None
-        return Head(list(self.windows), self.done_s)
+        return Head(list(self.windows), self.done_s, self.language)
 
     # -- the thread --
 
     def _run(self) -> None:
         try:
             while not self._stop.is_set():
-                time.sleep(POLL_S)
-                if self._stop.is_set():
+                # wait, not sleep: the release (close) ends the wait at once, so
+                # finish() does not sit out the rest of a poll. A sleep here cost
+                # every rolled release up to POLL_S (app.log's "rolling wait",
+                # 0.03-0.17 s on 2026-11-27; 0.17 s on a phone stream's 10 s
+                # dictation on the emulator the same day)
+                if self._stop.wait(POLL_S):
                     break
                 self._step()
         except Exception:
@@ -345,6 +376,20 @@ class Roller:
         chunks = self._chunks_since(self._cursor)
         if not chunks:
             return
+        if self.decide is not None and self.language is None:
+            heard = self._offset + sum(len(c) for c in chunks)
+            if heard >= self._decide_at * self._rate:
+                self._decide_at = heard / self._rate + DECIDE_EVERY_S
+                self.decide_tries += 1
+                try:
+                    self.language = self.decide(self._to_wav(
+                        self._chunks_since(0), self._rate))
+                except Exception:
+                    log.debug("rolling: the early language check failed — "
+                              "the release decides", exc_info=True)
+                    self.decide = None
+                if self.decide_tries >= DECIDE_TRIES:
+                    self.decide = None
         for chunk in chunks[len(self._peaks):]:
             self._peaks.append(_peak(chunk))
             self._sizes.append(len(chunk))

@@ -55,6 +55,8 @@ export type Bar = {
   run: string;
   stop: boolean;
   screens: string;
+  screens_up: boolean;
+  hears: boolean;
   dev: string;
 };
 
@@ -63,7 +65,9 @@ export type Bar = {
 export type Piece = { what: string; size: string };
 export type Preview = { pieces: Piece[]; row: string; thumb: string };
 export type ReportView = {
-  stage: "write" | "consent" | "sending" | "done";
+  // "waiting": a report the report key filed and left for its preview
+  stage: "write" | "consent" | "waiting" | "sending" | "done";
+  item?: string;
   attach: string;
   on: string;
   off: string;

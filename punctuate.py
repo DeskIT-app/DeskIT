@@ -61,6 +61,7 @@ import logging
 import threading
 import time
 
+from cleanup import no_new_marks
 from transcribers.base import RateLimitError, TranscriptionError
 from vocab import words
 
@@ -121,8 +122,9 @@ def _prompt(nikud: bool = False) -> str:
         "translate, never transliterate, never correct spelling or grammar.",
         "- Repetitions, hesitations, rambling and half-finished sentences "
         "are the speaker's own words. Punctuate them; do not tidy them.",
-        "- What you MAY insert: . , : ; ? ! ... - ( ) \" ' and line breaks "
-        "between sentences or list items.",
+        "- What you MAY insert: . , : ; ? ! ... - ( ) \" ' and nothing else. "
+        "Never a line break or a tab: the line breaks the text already has "
+        "stay where they are, and you add none.",
         "- Hebrew questions are often dictated without a question word, so "
         "read the sentence before deciding between '.' and '?'.",
         "- Hebrew has no capital letters. Leave English words' "
@@ -146,7 +148,8 @@ def _core(text: str) -> str:
     """The letters and digits, and nothing else.
 
     Everything a punctuation pass is allowed to touch disappears here:
-    spaces and newlines (so it may break a paragraph into lines), every
+    spaces and newlines (a line break it ADDS is taken out after this
+    check passes, cleanup.no_new_marks — never pasted), every
     punctuation mark, and nikud — Hebrew points are combining marks, and
     `str.isalnum()` is False for them, which is what lets the same guard
     cover `nikud = true` without a second rule.
@@ -393,7 +396,10 @@ class Punctuator:
                     transcript_log.info("PUNCTUATE-REJECTED | %s | %s",
                                         backend.name, named)
                 continue
-            return candidate.strip(), backend.name
+            # is_safe compares letters only: a line break, a tab or an
+            # invisible mark the text did not have is taken out here, not
+            # pasted (cleanup.no_new_marks, 2026-12-05 audit L1).
+            return no_new_marks(text, candidate).strip(), backend.name
         if unsafe:
             raise UnsafeReply(shown, logged=unsafe)
         raise TranscriptionError("; ".join(errors)

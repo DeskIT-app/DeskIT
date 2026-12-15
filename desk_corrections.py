@@ -226,9 +226,11 @@ def proposal_rows(pending: list) -> list[dict]:
         why = _flat(first.get("why"))
         row = {"id": sid, "rtl": deskweb.is_rtl(heard_text or proposed),
                "why": why, "why_rtl": deskweb.is_rtl(why), "more": "",
-               "buttons": [{"label": "Yes", "tone": "primary" if not rows else "quiet",
-                            "do": "accept", "arg": sid},
-                           {"label": "No", "tone": "quiet", "do": "reject", "arg": sid}]}
+               # No, then Yes: Yes on the right, as on the card, the
+               # shelf and Home (review_card's ONE DECISION, 2026-11-27)
+               "buttons": [{"label": "No", "tone": "quiet", "do": "reject", "arg": sid},
+                           {"label": "Yes", "tone": "primary" if not rows else "quiet",
+                            "do": "accept", "arg": sid}]}
         if not changes:
             row.update(count="", why="", text=summary.first_sentence(proposed), segs=None)
         elif not str(first.get("after") or "").strip() or str(first.get("kind")) == "drop":
@@ -354,12 +356,10 @@ class Place:
                 "n": n,
                 "said": "words it has learned to hear your way",
                 "facts": [{"dot": "fix", "n": ready, "said": "fixed on every dictation"},
-                          {"dot": "li", "n": len(hot), "said": "in the decoder's prompt"}],
+                          {"dot": "li", "n": len(hot), "said": deskweb.LISTENED_FOR}],
                 "teach": teach,
                 "teach_said": ["teaches it a word", "from what it just wrote"],
-                "how": [("The best of them go into the decoder's prompt before it "
-                         f"listens — {cap} at a time.") if cap else
-                        "The best of them go into the decoder's prompt before it listens.",
+                "how": [deskweb.listens_for(cap),
                         "A word corrected twice is fixed on every dictation."],
             },
         }

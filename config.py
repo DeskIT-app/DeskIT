@@ -8,15 +8,42 @@ time the dashboard changed a hotkey.
 """
 from __future__ import annotations
 
+import contextlib
+import logging
 import os
 import re
 import threading
+import time
 import tomllib
 import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
 
-VALID_BACKENDS = ("gemini", "local", "fake")
+VALID_BACKENDS = ("local", "fake")
+
+#: A backend this app had and took out -> what a file that still names it
+#: is read as. "gemini" sent the recording to Google for transcription; it
+#: left on 2026-11-27 (house rule 2: the PC never sends audio anywhere). A
+#: settings file that still says it means the model on this computer: one
+#: line in app.log per process (_backend), never a ConfigError, and nothing
+#: is written back to the person's file.
+RETIRED_BACKENDS: dict[str, str] = {"gemini": "local"}
+_said_retired: set[str] = set()
+
+
+def _backend(value) -> str:
+    """`backend` as the app runs it: a retired name becomes its stand-in."""
+    name = str(value).strip().lower()
+    to = RETIRED_BACKENDS.get(name)
+    if to is None:
+        return name
+    if name not in _said_retired:
+        _said_retired.add(name)
+        logging.getLogger("app").info(
+            'backend = "%s" was taken out of DeskIT on 2026-11-27 (it sent '
+            'the recording to the cloud) — transcribing on this computer '
+            'instead', name)
+    return to
 
 # What Ollama accepts for keep_alive: a Go duration ("30m", "8h", "1h30m")
 # or a bare number of seconds, either of them negative to mean "hold it
@@ -34,6 +61,10 @@ class ConfigError(Exception):
 class AudioConfig:
     sample_rate: int = 16000
     device: int | str | None = None  # None = system default input device
+    # The audio kept from just before the press (recorder.PREROLL_FRESH_S's
+    # comment), in ms. 0 = none, the old way — and the default, measured:
+    # see defaults.toml.
+    preroll_ms: int = 0
 
 
 @dataclass(frozen=True)
@@ -44,7 +75,6 @@ class GeminiConfig:
     # (defaults.toml [gemini], 2026-10-03).
     models: tuple[str, ...] = ("gemini-flash-latest", "gemini-flash-lite-latest",
                                "gemini-2.5-flash", "gemini-2.5-flash-lite")
-    timeout_s: int = 30
 
     @property
     def model(self) -> str:
@@ -115,6 +145,11 @@ class HintConfig:
     # The difference matters since 2026-09-08 — a follower goes where he
     # DRAGGED the dot, a card that named a corner stays in it.
     follow_dot: bool = True
+    # Obey capture.py's hush (2026-11-27): while a screenshot's selection
+    # or editor, the camera or a screen recording holds the screen, the
+    # card is off it, and back - the latest one - when it ends. False =
+    # main.py never hushes this card, which is how it behaved before.
+    hush: bool = True
 
 
 HINT_CORNERS = ("top-right", "top-left", "bottom-right", "bottom-left")
@@ -279,9 +314,10 @@ class SetupConfig:
 class UpdatesConfig:
     """The weekly look at GitHub Releases (updates.py, plan 11.4). The
     switch itself is [privacy] update_check; this is the channel.
-    last_check, latest_seen and installed_version are state keys, never
-    settings. There is no skipped version: every copy is offered the
-    same, latest one (the owner, 2026-09-21)."""
+    last_check, latest_seen, installed_version, last_error and
+    last_error_at are state keys, never settings. There is no skipped
+    version: every copy is offered the same, latest one (the owner,
+    2026-09-21)."""
     channel: str = "stable"
 
 
@@ -350,6 +386,30 @@ class LocalConfig:
     # edge of that noise; at 8 s it is plainly worse (13.9% against 7.5%
     # WER). Cuts always land in a pause, never mid-word.
     rolling_window_s: float = 25.0
+    # End faster-whisper's seek loop at a pass that reached the end of the
+    # clip and decoded no text, instead of stepping 0.1 s on and encoding
+    # again (local_whisper._without_empty_crawl). Measured 2026-11-28: the
+    # 19.3 s tail of a 127 s dictation took 5.45 s in 28 passes, 26 of them
+    # empty, over its last 2.6 s of quiet. False = the loop as it was.
+    stop_empty_passes: bool = True
+    # Leave out of the text an ending the decoder invented over the quiet
+    # at the end of a recording: trailing words it squeezed under 0.1 s and
+    # faster-whisper's own score calls anomalous, or a short last segment
+    # it doubts (avg_logprob under -0.7), either one over audio under
+    # rolling.py's FLOOR (0.003), real words before it, Hebrew decodes only
+    # (local_whisper.invented_ending). Measured 2026-11-29: the "תודה רבה."
+    # a fresh install pasted after a latched dictation, 40 and 20 ms over
+    # digital silence; on the card, 2,318 decodes, 24 endings dropped and
+    # no word of the truth. The words go to transcripts.log (DROPPED) and
+    # stay in the sidecar. False = the text as the decoder wrote it.
+    drop_invented_ending: bool = True
+    # Make the release's language decision while the key is still held,
+    # once 30 s of speech exist (LocalWhisperTranscriber.early_language):
+    # the release then skips its 0.2-0.4 s language check. Exact, because
+    # the release's own decision reads only those 30 s; it answered early
+    # on 75 of 479 recordings and agreed on all 75 (2026-11-28). False =
+    # decided at the release, always.
+    early_language: bool = True
     # Warm the models again when the person comes back after this many
     # minutes with no key or mouse (wake.py): Windows pushes an idle model
     # out of memory, and the first dictation then paid 7-12 s to bring it
@@ -370,8 +430,9 @@ class TranslateConfig:
     ollama_model: str = "llama3.1:8b"
     ollama_url: str = "http://127.0.0.1:11434"
     # Which cloud goes first; the other cloud, then Ollama, after it
-    # (translate.ORDER). gemini | groq | ollama.
-    prefer: str = "gemini"
+    # (translate.ORDER). gemini | groq | ollama. Groq since 2026-11-27,
+    # the measurement at [translate] prefer in defaults.toml.
+    prefer: str = "groq"
     timeout_s: int = 30
     # Deliberately much larger than timeout_s. Ollama loads the model into
     # VRAM on the first request after it goes idle: measured 2026-08-12,
@@ -568,6 +629,9 @@ class VisualQAConfig:
     # the card goes fully opaque while the pointer is over it anyway.
     window_alpha: float = 0.93
     warmup: bool = True
+    # Load the local vision model at the key press, beside the drag
+    # (2026-11-27). False = only the start-up warm-up, the old way.
+    warm_on_press: bool = True
     ollama_timeout_s: int = 120
     cloud_timeout_s: int = 30
 
@@ -890,6 +954,12 @@ class NotifyConfig:
     # sessions to the Stop hook, which has already carded them; "all"
     # takes those too.
     watch: str = "cowork"
+    # A Claude Code finish read off the session's own transcript the
+    # moment it is written (notify_tail.py), instead of waiting for the
+    # Stop hook — which on most turns starts 2-5 s after the answer is on
+    # disk (measured 2026-10-24) and is then folded into the same card.
+    # Only while this copy holds Claude Code's door. False: the hook alone.
+    early: bool = True
     # A card comes down by itself when he reaches the session it came
     # from: he clicks into it after it spoke, or already has it on screen
     # with the Claude window in front. Only that card — entering Claude on
@@ -934,6 +1004,9 @@ class NotifyConfig:
     x: int = -100000
     y: int = -100000
     scale: float = 1.0
+    # "Esc / click to dismiss" on the top card of a stack only (2026-11-27).
+    # False = on every card, the old way.
+    one_footer: bool = True
     # The dismiss key ("dismiss_hotkey" in the file): a tap takes the
     # card down and marks everything seen, wherever the mouse is.
     hotkey: str = "ctrl+alt+m"
@@ -1040,11 +1113,18 @@ class PolishConfig:
     """The context pass — see polish.py.
 
     `when`:
-      never   — off.
+      never   — off. THE DEFAULT since 2026-12-06 (the owner's decision,
+                1.0.12): the released 1.0.11 under "cloud" pasted a median
+                1.40 s after the release, waiting on Groq for 258 of 328
+                dictations, against 0.80 s under "never" on the same
+                decoder, and the repair wrote 3 of the 5 visible errors
+                in one 184.6 s dictation (defaults.toml has the numbers).
+                The second reading (review.py) still proposes fixes after
+                the paste.
       known   — only when the transcript contains something you have
                 corrected before. Keeps most dictations fast and misses
                 most repairs; the setting to reach for if the wait bites.
-      cloud   — THE DEFAULT (the owner's decision, 2026-09-19): a cloud
+      cloud   — the default from 2026-09-19 to 1.0.11: a cloud
                 backend (Groq, ~0.3 s) repairs before the paste; the local
                 model does not hold the paste — the text lands at once and
                 the local repair follows as a proposal on the second
@@ -1054,7 +1134,7 @@ class PolishConfig:
                 ~5 s on every paste, earned when it fires (17.9% -> 13.9%
                 WER on the corrected clips, 3 better and 0 worse).
     """
-    when: str = "cloud"
+    when: str = "never"
     # Below this a "sentence" is a phrase with no context to reason from,
     # which is precisely where a model starts inventing one.
     min_chars: int = 20
@@ -1209,9 +1289,19 @@ class ReviewConfig:
     max_clip_seconds: float = 120.0
     # Language-model readings a day, from the polish pass's Groq bucket.
     llm_per_day: int = 200
+    # Which proposals go up as a card beside the dot; the rest wait in
+    # the pile on Home and Corrections (review.carded). The measurement
+    # is beside the key in defaults.toml.
+    card_families: tuple = ("term",)
+    # Step the card out of the notify column's way when both are in the
+    # default spot (2026-11-27). False = the old way: they may overlap.
+    avoid_notify: bool = True
 
 
 REVIEW_CORNERS = HINT_CORNERS + ("right", "left")
+# What [review] card_families may name — review.FAMILIES, spelled out here
+# so config.py loads without review.py (the reason NOTIFY_WATCH gives).
+REVIEW_FAMILIES = ("term", "context", "tail", "repair")
 # Which edge of the notification column stays put as it grows, and how
 # tall the column may get. The ceiling is a number, not notify_card's
 # own STACK_MAX, because config.py must load on a checkout that has no
@@ -1240,19 +1330,42 @@ PROBLEMS_KEEP_RESOLVED_MAX = 2000
 
 @dataclass(frozen=True)
 class ServerConfig:
-    """The phone endpoint: dictate from the phone, transcribe on this GPU.
+    """The two doors, server.py: dictate from the phone, transcribe on
+    this GPU.
 
-    Off by default — it opens a socket, and that should be a decision.
+    On by default since the phone plan (2026-11-06): the phone door waits
+    for a phone by itself, so this switch no longer has to be what keeps
+    it shut. Each PC keeps its own no (sync.LOCAL_SECTIONS).
     """
-    enabled: bool = False
-    # "" = 127.0.0.1. Loopback is not a limitation, it is the design:
-    # `tailscale serve` proxies to localhost and terminates TLS, so nothing
-    # listens where a stranger — or the home LAN — could reach it, and the
-    # phone still gets the certificate its browser demands for microphone
-    # access. Binding the Tailscale address instead would make the server
-    # invisible to `tailscale serve`.
+    enabled: bool = True
+    # "" = 127.0.0.1, and the loopback door refuses anything else: it is
+    # plain HTTP with a bearer, for this PC's own programs. The door a phone
+    # reaches from the house's network is the other one, behind a client
+    # certificate, and no setting points this one at the LAN.
     host: str = ""
     port: int = 8756
+    # The phone door (server.PhoneDoor): the port it asks for first. Where
+    # it landed goes to state.json and out in this PC's `link` row.
+    phone_port: int = 8766
+    # What GET /review answers: "phone", the phone's own proposals, or
+    # "all", which keeps desk proposals answerable from the sofa.
+    review_scope: str = "phone"
+    # This PC's one yes to its phone door: a state key.
+    phone_allowed: bool = False
+    # Also from outside home (relay.py, PHONE_LINK_PLAN.md stage 3): a phone
+    # of the account away from home reaches this PC's model through the
+    # account's own channel, every piece sealed under the account key. On
+    # by default, the plan's words; off, this PC does not answer, and the
+    # phone goes on to its cloud key or waits.
+    away: bool = True
+    # A phone dictation sent while it is spoken and decoded as it arrives
+    # (phonestream.py, PHONE_LINK_PLAN.md stage 2). On: this PC's row in the
+    # account says its door reads /stream, and a phone that reads so streams
+    # to it on both roads. Off: the row names no /stream, exactly a row from
+    # before stage 2, so the phone sends the whole recording at the release
+    # as it always did, and a stream that still arrives is decoded whole at
+    # its end. It is read at start: the row goes out with the account pass.
+    stream: bool = True
 
 
 @dataclass(frozen=True)
@@ -1295,6 +1408,9 @@ class HistoryConfig:
     0 = history off — no handler, an empty Recent view. A developer copy
     never prunes (history.apply says why)."""
     keep_days: int = 30
+    # Said's row for a dictation with no words reads "Nothing was heard"
+    # (2026-11-27). False = the blank row it was.
+    nothing_heard: bool = True
 
 
 @dataclass(frozen=True)
@@ -1414,7 +1530,7 @@ class Config:
     # asking it to, and "why did my hotkey stop responding" is a much
     # worse half-hour than pressing the pause key yourself.
     auto_pause_fullscreen: bool = False
-    backend: str = "gemini"
+    backend: str = "local"
     paste_chord: str = "ctrl+v"
     restore_delay_ms: int = 300
     min_seconds: float = 0.3
@@ -1756,6 +1872,16 @@ def load(path: Path) -> Config:
 _TOML_CACHE: dict[str, tuple[bytes, dict]] = {}
 
 
+def _families(value) -> tuple:
+    """[review] card_families as a tuple of lower-case words. A bare
+    string is one family (the file may say "term" instead of ["term"]);
+    the check is build()'s, so a misspelling is a ConfigError that
+    names the key rather than a card that quietly never shows."""
+    if isinstance(value, str):
+        value = [value]
+    return tuple(str(f).strip().lower() for f in (value or ()))
+
+
 def _read_toml(path: Path) -> dict:
     """One TOML file as a mapping — parsed once per version of the file.
 
@@ -1857,7 +1983,7 @@ def build(data: dict) -> Config:
         auto_language=bool(data.get("auto_language", Config.auto_language)),
         auto_pause_fullscreen=bool(data.get(
             "auto_pause_fullscreen", Config.auto_pause_fullscreen)),
-        backend=str(data.get("backend", Config.backend)).strip().lower(),
+        backend=_backend(data.get("backend", Config.backend)),
         paste_chord=str(data.get("paste_chord", Config.paste_chord)).strip().lower(),
         restore_delay_ms=int(data.get("restore_delay_ms", Config.restore_delay_ms)),
         min_seconds=float(data.get("min_seconds", Config.min_seconds)),
@@ -1867,11 +1993,10 @@ def build(data: dict) -> Config:
         audio=AudioConfig(
             sample_rate=int(audio.get("sample_rate", AudioConfig.sample_rate)),
             device=_parse_device(str(audio.get("device", ""))),
+            preroll_ms=max(0, min(1000, int(audio.get(
+                "preroll_ms", AudioConfig.preroll_ms)))),
         ),
-        gemini=GeminiConfig(
-            models=models,
-            timeout_s=int(gemini.get("timeout_s", GeminiConfig.timeout_s)),
-        ),
+        gemini=GeminiConfig(models=models),
         local=LocalConfig(
             model=str(local.get("model", LocalConfig.model)).strip(),
             language=str(local.get("language", LocalConfig.language)).strip(),
@@ -1903,6 +2028,12 @@ def build(data: dict) -> Config:
             rolling=bool(local.get("rolling", LocalConfig.rolling)),
             rolling_window_s=float(local.get(
                 "rolling_window_s", LocalConfig.rolling_window_s)),
+            stop_empty_passes=bool(local.get(
+                "stop_empty_passes", LocalConfig.stop_empty_passes)),
+            drop_invented_ending=bool(local.get(
+                "drop_invented_ending", LocalConfig.drop_invented_ending)),
+            early_language=bool(local.get(
+                "early_language", LocalConfig.early_language)),
             warm_after_away_min=float(local.get(
                 "warm_after_away_min", LocalConfig.warm_after_away_min)),
         ),
@@ -1928,6 +2059,7 @@ def build(data: dict) -> Config:
             y=int(hint.get("y", HintConfig.y)),
             scale=float(hint.get("scale", HintConfig.scale)),
             compact=bool(hint.get("compact", HintConfig.compact)),
+            hush=bool(hint.get("hush", HintConfig.hush)),
         ),
         setup=SetupConfig(
             done=bool(setup.get("done", SetupConfig.done)),
@@ -2047,11 +2179,21 @@ def build(data: dict) -> Config:
                 "max_clip_seconds", ReviewConfig.max_clip_seconds)),
             llm_per_day=int(review.get("llm_per_day",
                                        ReviewConfig.llm_per_day)),
+            card_families=_families(review.get(
+                "card_families", ReviewConfig.card_families)),
+            avoid_notify=bool(review.get("avoid_notify",
+                                         ReviewConfig.avoid_notify)),
         ),
         server=ServerConfig(
             enabled=bool(server.get("enabled", ServerConfig.enabled)),
             host=str(server.get("host", ServerConfig.host)).strip(),
             port=int(server.get("port", ServerConfig.port)),
+            phone_port=int(server.get("phone_port", ServerConfig.phone_port)),
+            review_scope=str(server.get("review_scope",
+                                        ServerConfig.review_scope)).strip().lower(),
+            phone_allowed=bool(server.get("phone_allowed", ServerConfig.phone_allowed)),
+            away=bool(server.get("away", ServerConfig.away)),
+            stream=bool(server.get("stream", ServerConfig.stream)),
         ),
         vocab=VocabConfig(
             enabled=bool(vocab.get("enabled", VocabConfig.enabled)),
@@ -2115,6 +2257,8 @@ def build(data: dict) -> Config:
                 "window_alpha", VisualQAConfig.window_alpha)),
             warmup=bool(visual_qa.get("warmup",
                                       VisualQAConfig.warmup)),
+            warm_on_press=bool(visual_qa.get("warm_on_press",
+                                             VisualQAConfig.warm_on_press)),
             ollama_timeout_s=int(visual_qa.get(
                 "ollama_timeout_s", VisualQAConfig.ollama_timeout_s)),
             cloud_timeout_s=int(visual_qa.get(
@@ -2211,6 +2355,7 @@ def build(data: dict) -> Config:
             card_seconds=int(notify.get("card_seconds",
                                         NotifyConfig.card_seconds)),
             stack_max=int(notify.get("stack_max", NotifyConfig.stack_max)),
+            one_footer=bool(notify.get("one_footer", NotifyConfig.one_footer)),
             remind_every_s=int(notify.get("remind_every_s",
                                           NotifyConfig.remind_every_s)),
             remind_times=int(notify.get("remind_times",
@@ -2220,6 +2365,7 @@ def build(data: dict) -> Config:
                                      NotifyConfig.interrupt)).strip().lower(),
             quiet_s=int(notify.get("quiet_s", NotifyConfig.quiet_s)),
             watch=str(notify.get("watch", NotifyConfig.watch)).strip().lower(),
+            early=bool(notify.get("early", NotifyConfig.early)),
             dismiss_on_arrival=bool(notify.get(
                 "dismiss_on_arrival", NotifyConfig.dismiss_on_arrival)),
             summarize=bool(notify.get("summarize", NotifyConfig.summarize)),
@@ -2281,7 +2427,9 @@ def build(data: dict) -> Config:
             name: bool(privacy.get(name, getattr(PrivacyConfig, name)))
             for name in PrivacyConfig.__dataclass_fields__}),
         history=HistoryConfig(
-            keep_days=int(history.get("keep_days", HistoryConfig.keep_days))),
+            keep_days=int(history.get("keep_days", HistoryConfig.keep_days)),
+            nothing_heard=bool(history.get("nothing_heard",
+                                           HistoryConfig.nothing_heard))),
         desk=DeskConfig(web=bool(desk.get("web", DeskConfig.web))),
         fallback_to_local=bool(data.get("fallback_to_local",
                                         Config.fallback_to_local)),
@@ -2536,6 +2684,11 @@ def build(data: dict) -> Config:
         raise ConfigError("restore_delay_ms must be >= 0")
     if cfg.server.enabled and not (0 < cfg.server.port < 65536):
         raise ConfigError(f"server.port is out of range: {cfg.server.port}")
+    if not 0 < cfg.server.phone_port < 65536:
+        raise ConfigError(f"server.phone_port is out of range: {cfg.server.phone_port}")
+    if cfg.server.review_scope not in ("phone", "all"):
+        raise ConfigError(f"server.review_scope must be phone or all, "
+                          f"not {cfg.server.review_scope!r}")
     if cfg.audio.sample_rate <= 0:
         raise ConfigError("audio.sample_rate must be positive")
     if not cfg.gemini.models:
@@ -2580,6 +2733,10 @@ def build(data: dict) -> Config:
             f"{HINT_SCALE_MAX}, got {cfg.review.scale!r}")
     if cfg.review.card_seconds < 0:
         raise ConfigError("review.card_seconds must be >= 0")
+    for family in cfg.review.card_families:
+        if family not in REVIEW_FAMILIES:
+            raise ConfigError(f"review.card_families may name only "
+                              f"{REVIEW_FAMILIES}, got {family!r}")
     # [notify]. After review's on purpose: a bad corner in a file that
     # has both must still name review.corner first (a test holds it).
     if not (0 <= cfg.notify.card_seconds <= 600):
@@ -2859,9 +3016,11 @@ STATE_KEYS: frozenset[str] = frozenset({
     "shelf.x", "shelf.y", "shelf.scale",
     "review.x", "review.y", "review.scale",
     "audio.device", "camera.device", "visual_qa.voice",
-    "server.port", "setup.done", "setup.tour", "setup.autostart",
+    "server.port", "server.phone_port", "server.phone_allowed",
+    "setup.done", "setup.tour", "setup.autostart",
     "config_version",
     "updates.last_check", "updates.latest_seen", "updates.installed_version",
+    "updates.last_error", "updates.last_error_at",
 })
 #: Whole families that are state: the machine facts hardware.py records,
 #: the account's ids and the sync cursors sb.py keeps (chapter 8).
@@ -2972,9 +3131,90 @@ def write_settings(path: Path, flat: dict[str, object]) -> None:
     os.replace(tmp, path)
 
 
+#: Whose the stores on this PC are (sb._take_over), and what that says once
+#: nobody can tell: a state file that had to be replaced, a deleted account.
+#: Not ``account.``: Delete my account takes those.
+LAST_ACCOUNT = "sync.last_account"
+SOMEBODY = "somebody"
+
+
+class StateUnreadable(ConfigError):
+    """state.json is there and gave no answer. ``damaged``: it read and is
+    not a state file. Otherwise it could not be read, and may be fine."""
+
+    def __init__(self, message: str, damaged: bool):
+        super().__init__(message)
+        self.damaged = damaged
+
+
+def read_state_strict(path: Path) -> dict[str, object]:
+    """state.json for a caller who goes by what is NOT in it. read_state
+    answers {} for a file that is missing, one that is damaged and one it
+    could not read this once, and only the first means nothing was ever
+    written: {} from either of the others is a device id minted over the
+    real one, or a second account counted as a PC's first. {} here is the
+    file not being there. A file that will not open is tried again for a
+    moment (another process's replace holds it for that long), and then
+    this raises, as it does at once for a file that is damaged."""
+    import json
+    path = Path(path)
+    for wait_s in (0.02, 0.05, 0.1, None):
+        try:
+            text = path.read_text("utf-8")
+            break
+        except FileNotFoundError:
+            return {}
+        except UnicodeDecodeError as e:
+            raise StateUnreadable(f"{path.name} is damaged: {e}", damaged=True) from e
+        except OSError as e:
+            if wait_s is None:
+                raise StateUnreadable(f"{path.name} would not open: {e}", damaged=False) from e
+            time.sleep(wait_s)
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise StateUnreadable(f"{path.name} is damaged: {e}", damaged=True) from e
+    if not isinstance(data, dict):
+        raise StateUnreadable(f"{path.name} is not a state file", damaged=True)
+    return data
+
+
+def state_to_write(path: Path) -> dict[str, object]:
+    """state.json for a caller about to write the whole of it back. {} from a
+    read that failed, written back, is every key in the file gone: the
+    device id, the floors, the record of whose the stores are. So a file
+    that would not open raises and stays as it is. A damaged one is copied
+    aside, never deleted, and what replaces it goes down here, in one
+    replace, and not with the caller's write: that may touch only
+    settings.toml, or be refused, and a state file that had gone would read
+    as a PC that never had an account. It says that somebody was here,
+    because its record is gone and a live session must not read that as a
+    PC's first account (sb._take_over), and it carries this build's version,
+    because a file with none reads as 1 and no upgrade step runs on a guess
+    (migrations.current)."""
+    import shutil
+
+    import version
+    path = Path(path)
+    try:
+        return read_state_strict(path)
+    except StateUnreadable as e:
+        if not e.damaged:
+            raise
+        why = e
+    aside = path.with_name(f"{path.name}.broken-{time.strftime('%Y%m%d-%H%M%S')}")
+    shutil.copyfile(path, aside)
+    fresh: dict[str, object] = {LAST_ACCOUNT: SOMEBODY, "config_version": version.CONFIG_VERSION}
+    write_state(path, fresh)
+    logging.getLogger("app").warning("%s was set aside as %s (%s)", path.name, aside.name, why)
+    return fresh
+
+
 def read_state(path: Path) -> dict[str, object]:
     """state.json as a flat dotted dict; {} when missing or unreadable —
-    a corrupt state file is a log line and defaults, never a failed start."""
+    a corrupt state file is a log line and defaults, never a failed start.
+    For the settings a person sees. Anything that decides from a key's
+    absence reads read_state_strict, and a writer state_to_write."""
     import json
     path = Path(path)
     if not path.exists():
@@ -3047,6 +3287,51 @@ def with_followers(updates: dict[str, object]) -> dict[str, object]:
 #: each place's press on a thread of its own — would each write back a copy
 #: without the other's change (the web desk's review, 2026-10-24).
 _SAVE_LOCK = threading.RLock()
+#: How long a save waits for another process's. Ten of them take a tenth of this.
+SAVE_WAIT_S = 1.0
+
+
+@contextlib.contextmanager
+def _one_process(path: Path):
+    """One writer at a time between processes, the app and the desk: one
+    byte held in a file beside state.json, because _SAVE_LOCK is one
+    process's and each save writes back the whole file it read. Bounded on
+    purpose: past SAVE_WAIT_S the save goes on without it, as every save
+    did before, so the worst this does is what always happened, and it
+    can never hang either program. Windows drops the byte with a dead process."""
+    try:
+        import msvcrt
+    except ImportError:                                      # not Windows
+        yield
+        return
+    handle, held = None, False
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle = path.with_name(path.name + ".lock").open("a+b")
+        deadline = time.monotonic() + SAVE_WAIT_S
+        while not held:
+            try:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                held = True
+            except OSError:
+                if time.monotonic() >= deadline:
+                    logging.getLogger("app").info("config: another process held the save")
+                    break
+                time.sleep(0.01)
+    except OSError as e:
+        logging.getLogger("app").info("config: no lock for the save (%s)", e)
+    try:
+        yield
+    finally:
+        if handle is not None:
+            try:
+                if held:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+            handle.close()
 
 
 def save(updates: dict[str, object], *, defaults=None, settings=None,
@@ -3068,13 +3353,13 @@ def save(updates: dict[str, object], *, defaults=None, settings=None,
     is taken out of state.json in the same breath, so the layer on top
     never hides the layer they edit.
     """
-    with _SAVE_LOCK:
+    with _SAVE_LOCK, _one_process(_layer_paths(defaults, settings, state)[2]):
         _refuse_consent_keys(updates, allow_consent)
         updates = with_followers(updates)
         d, s, t = _layer_paths(defaults, settings, state)
         flat_defaults = flatten(_read_toml(d))
         overrides = read_settings(s)
-        machine = read_state(t)
+        machine = state_to_write(t)
         touched_settings = touched_state = False
         for name, value in updates.items():
             if derived or is_state_key(name):

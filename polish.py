@@ -113,7 +113,8 @@ takes that long to refuse a local port). The owner's decision:
     proposal beside the text is not a rewrite of it, which is what the
     old objection was about.
 
-`when = "cloud"` (the default) is that split; `kinds` on polish() is how
+`when = "cloud"` (the default until 1.0.11; "never" since 2026-12-06,
+see defaults.toml) is that split; `kinds` on polish() is how
 main.py asks for one side or the other — ("cloud",) in front of the paste,
 ("local",) from the second reading, and never both for one dictation.
 `when = "always"` is the old behaviour, every backend before the paste.
@@ -179,6 +180,7 @@ import re
 import threading
 import time
 
+from cleanup import no_new_marks
 from transcribers.base import RateLimitError, TranscriptionError
 # _WORD and _PREFIX are vocab's own: the guard below must agree with the
 # learner about what a word is and which letters may be glued on in front.
@@ -732,7 +734,7 @@ class Polisher:
 
     def before_paste_kinds(self):
         """Which backends may hold the paste, from `when`: none for
-        "never", the cloud ones for "cloud" (the default), all of them
+        "never" (the default), the cloud ones for "cloud", all of them
         (None) for "always" and "known"."""
         when = self._cfg.polish.when
         if when == "never":
@@ -909,6 +911,11 @@ class Polisher:
                 for before, after, why in undone:
                     transcript_log.info("POLISH-UNDONE | %s | %s || %s | %s",
                                         backend.name, before, after, why)
+            # The third, under both: no line break, tab, control or
+            # invisible mark the dictation did not have (cleanup.no_new_marks,
+            # 2026-12-05 audit L1) - _is_safe and the per-word check above
+            # compare words, and a line break pasted into a console is Enter.
+            candidate = no_new_marks(text, candidate)
             if candidate.strip() == text.strip():
                 return text, None          # nothing to say about a no-op
             return candidate.strip(), backend.name

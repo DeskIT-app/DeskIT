@@ -23,8 +23,10 @@ second — see [The downloads](#the-downloads).
 
 ## Welcome
 
-Three sentences about where your voice goes — it stays on this computer, the words are kept in
-one folder you can delete, nothing is sent anywhere until you switch it on — and a link,
+Four sentences about what leaves this PC — your voice stays on this PC, unless you add it to a
+problem report; signing in sends your account details and the sync sends your settings; learned
+words, what you said and cloud keys sync locked, for your devices only; anything else of yours
+leaves only when you turn it on yourself — and a link,
 **How to check this yourself**, to [chapter 4](04-privacy). **Next**.
 
 ![Your account](../img/02-account.png)
@@ -38,18 +40,19 @@ the account needs one, so **Continue with Google** wakes once you have typed it)
 account is for (your learned words and settings follow you to any PC you sign in on), what is
 stored (the id and e-mail of the Google account you pick, the name you type), and that only
 your voice never leaves this PC: your learned words and settings are kept in your account, and
-so are what you said and your cloud keys, locked with a key only your own PCs hold (the last
+so are what you said and your cloud keys, locked with a key only your own devices hold (the last
 page turns this off). **Continue with Google** opens the browser once; this
 PC remembers you until you sign out, and the rest of the setup follows.
 
 **Used DeskIT before?** — **I have an account**. **Sign in with Google** with the account you
 used on the other PC, and that is all: your learned words, settings and what you said come
-down and DeskIT opens by itself — no microphone, sentence, keys or extras pages, only the downloads page if
-this PC still lacks something. The microphone and the keys are the usual ones until you
+down and DeskIT opens by itself — no microphone, sentence, keys or extras pages; whatever this PC still lacks
+downloads in the background. The microphone and the keys are the usual ones until you
 change them in Settings. What you said and your cloud keys are locked with a key only your
-own PCs hold, so one more step: the page shows a ten-character code and waits; open the desk
-on your other PC — Home there shows the same code — and press **Approve**. Everything
-locked then arrives here too. No other PC at hand? Type the recovery key DeskIT made for you
+own devices hold, so one more step: the page shows a ten-character code and waits; open the
+desk on your other PC, or DeskIT on your phone, where the same code shows. Press **Approve**
+there and **Same code** here, in either order. Everything locked then arrives here too. No
+other device at hand? Type the recovery key DeskIT made for you
 (Settings > Account > The lock, on any PC that is in). Or **Later**: DeskIT works meanwhile
 with your words and settings, and the desk's Account card keeps the code.
 
@@ -132,14 +135,19 @@ change here is written the moment you make it; **Settings > General** changes th
 Two cards, **Groq** and **Gemini**, one free key each (no credit card). Each card says what
 its key unlocks and what you do without it:
 
-- **Groq** fixes the words it misheard, puts in punctuation (Ctrl+F2) and translates what you
-  select (F8). Without it, what you say is pasted exactly as heard and those two keys do
+- **Groq** proposes fixes for misheard words on a card, puts in punctuation (Ctrl+F2) and
+  translates what you select (F8). Without it, no model proposes fixes and those two keys do
   nothing.
-- **Gemini** translates what you select (F8) and goes first for it. Without it, Groq
-  translates; with neither key, F8 does nothing.
+- **Gemini** translates what you select (F8) when Groq cannot answer. Without it, Groq
+  translates alone; with neither key, F8 does nothing.
 
-A card's switch is the consent ([chapter 5](05-cloud) says what leaves and to whom) and opens
-the key's field under it, with the way to a free key. **Save key** checks the key with the
+A card's switch is the consent to send text to the cloud, so the page says what you agree to
+before you turn one on: the line above the cards says what leaves (what you dictate or
+select, each pasted dictation again for the second reading, and Claude Code's last message
+for its card — never your voice, always under your own key), and each card carries its
+provider's own sentence about what it does with it ([chapter 5](05-cloud) quotes them whole).
+The switch opens the key's field under it, with the way to a free key; while a card is on,
+its *Without it* line gives the field its room. **Save key** checks the key with the
 provider at once; a key that works is drawn as a row of dots with **Change key** beside it.
 **Change key** opens an empty field with **Save** and **Cancel** — Cancel keeps the saved key,
 and a new key the provider refuses gives the saved one back. **Next** waits while a card is on
@@ -156,7 +164,7 @@ stand and written only if you move them:
 | switch | what it does |
 |---|---|
 | Keep this PC awake while DeskIT runs | On. Windows does not sleep while DeskIT runs; Settings > General turns it off. |
-| Check for updates weekly | On. One request to github.com, no identifier. |
+| Check for updates weekly | On. A few requests to GitHub once a week, no identifier. |
 | Connect Claude Code | Off. Two hook lines in `~/.claude/settings.json`: when Claude Code finishes or asks, DeskIT shows a card and plays a cue. One copy of DeskIT at a time: if another copy on this PC is connected, the row says so and turning it on asks first — answer *Yes, connect this one* and the other is disconnected. |
 
 ## Ready
@@ -169,7 +177,7 @@ The hotkey to hold, and three switches asked once:
   learned from you, the settings you changed, the text of what you said and your cloud keys
   follow you to any PC you sign in on, so it hears you your way from the first sentence and
   the Said page is the same page there. What you said and the keys leave locked with a key
-  only your own PCs hold; the server cannot read them. Never your voice. To turn it off later:
+  only your own devices hold; the server cannot read them. Never your voice. To turn it off later:
   Settings > Account > **Withdraw** on *Syncing settings and words* and on *Syncing what
   you said* — each has its own row, so the history can go off alone; **Turn on** on the
   same row asks again. The row appears only when you signed in on the account page.
@@ -177,5 +185,5 @@ The hotkey to hold, and three switches asked once:
   the dot.
 - **Dictate from your phone** — off ([chapter 6](06-phone)).
 
-**Start** starts DeskIT and opens the desk. If you skipped the model, this page says so and
-Home has the download button.
+**Start** starts DeskIT and opens the desk. Whatever is still downloading goes on in the app,
+and Home says how far it is.

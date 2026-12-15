@@ -361,7 +361,7 @@ def uninstall_self_then_open_store(copy: Copy, *, key: str = "",
     script = (f'ping -n 3 127.0.0.1 >nul & "{copy.uninstaller}" {" ".join(UNINSTALL_ARGS)} & '
               f'for /l %i in (1,1,90) do (reg query "{key}" >nul 2>&1 || '
               f'(start "" {opener} & exit /b) & ping -n 2 127.0.0.1 >nul)')
-    return start_outside(["cmd.exe", "/d", "/s", "/c", script])
+    return start_outside([paths.system_tool("cmd.exe"), "/d", "/s", "/c", script])
 
 
 def open_store_settings() -> bool:

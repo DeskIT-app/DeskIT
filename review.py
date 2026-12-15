@@ -31,9 +31,10 @@ and that question can only be answered against the sentence. Two kinds:
     .last_words, kept in the recording's sidecar as "words").
   - since 2026-09-19, THE LOCAL REPAIR MODEL'S READING as well: the
     context pass (polish.py) on the model on this PC, which used to hold
-    the paste 5-7 s and now runs here instead, behind it, under the
-    default `polish.when = "cloud"`. Its whole-sentence answer is diffed
-    against the pasted text into replacements and drops
+    the paste 5-7 s and now runs here instead, behind it, under
+    `polish.when = "cloud"` (the default until 1.0.11; under "never",
+    the default since 2026-12-06, it does not run). Its whole-sentence
+    answer is diffed against the pasted text into replacements and drops
     (changes_from_repair), and only for a dictation no cloud backend
     repaired before the paste (the sidecar's "repair" names who did).
 
@@ -86,6 +87,16 @@ ENGINE = 1
 
 STORE_NAME = "review.json"
 
+# Seconds of unbroken quiet before a reading STARTS (Engine grace_s, passed
+# by main.py). Without it the reading began within one 0.2 s poll of the
+# paste, and its first decode (beam 8, whole clip) is p50 1.8 s, max 6.5 s
+# on a 30-60 s clip — a short phrase released inside it waits for it
+# (2026-11-09 audit, dictation-speed F7). Counted 2026-11-10 off app.log:
+# of 416 pastes followed by a press, the next press came within 2 s of the
+# "pasted" line 26 times, within 3 s 41 times, within 5 s 52 times; 3 s
+# holds the reading back for 41 of those 52, and costs the card 3 s.
+GRACE_S = 3.0
+
 # A proposal touches at most this many words on either side. Beyond it a
 # change is a different sentence, not a misheard word — vocab.py draws the
 # same line for what a correction may teach.
@@ -106,6 +117,26 @@ WHY_REPAIR = "מודל התיקון המקומי מציע"
 
 PENDING, ACCEPTED, REJECTED = "pending", "accepted", "rejected"
 VERDICTS = (ACCEPTED, REJECTED)
+
+# Every family a change can carry: vocab.family's two (validate, and a
+# replacement from the local repair), the dropped tail (tail_drop) and the
+# local repair's own drop (changes_from_repair). What [review]
+# card_families may name; config.py spells the same four out.
+FAMILIES = ("term", "context", "tail", "repair")
+
+
+def carded(suggestion: dict, families) -> bool:
+    """Does this proposal go up as a card beside the dot, or only to the
+    pile on Home and Corrections? ([review] card_families, 2026-11-27.)
+
+    A card when ANY of its changes is of a family named there: the card
+    shows the whole proposal, and one strong change in it is reason
+    enough to ask. A change with no family is "context", as
+    Store.summary counts it. The rest wait in the pile exactly as a card
+    left to run out does, and are answered there the same way."""
+    want = {str(f).strip().lower() for f in families or ()}
+    return any(str(c.get("family") or "context") in want
+               for c in suggestion.get("changes") or [])
 
 
 # ---------------------------------------------------------------------------
@@ -153,11 +184,17 @@ def apply_changes(text: str, changes: list[dict]) -> str:
             # "קובץ ," is not a sentence: the mark the tail left behind
             # belongs to the words that are gone.
             tail = re.sub(r"^[\s,;:\-–—]+", "", tail)
-            out = (head + (" " if tail and not tail[0] in ".!?" else "")
+            # "…" (a trailing-off, cleanup.ELLIPSIS) ends a sentence
+            # the way a full stop does: it stays, glued to the last word
+            out = (head + (" " if tail and not tail[0] in ".!?\u2026"
+                           else "")
                    + tail).rstrip(" ,;:-–—")
         else:
             out = out[:s] + str(change.get("after", "")) + out[e:]
-    return re.sub(r"\s+([,.!?:;])", r"\1", out).strip()
+    # closed before every mark but a trailing-off that runs straight into
+    # a word ("…ואז"), as cleanup.tidy_spacing leaves it
+    return re.sub(r"\s+(?![.\u2026]*\u2026[.\u2026]*[\w֐-׿])"
+                  r"([,.!?:;\u2026])", r"\1", out).strip()
 
 
 def is_rtl(text: str) -> bool:
@@ -614,9 +651,38 @@ def needs_review(item) -> bool:
     return int((meta.get("review") or {}).get("engine", 0)) < ENGINE
 
 
+def undoes_built_in(change: dict, keep) -> bool:
+    """Does this replacement put a live built-in pair's output back the
+    way the decoder wrote it ("DeskIT" -> "דסקית")? The re-decodes are
+    made with no vocabulary, so every one of them hears "דסקית" and such a
+    proposal always has its witnesses; approved, it would put the Hebrew
+    spelling back in the field and teach nothing. `keep` is
+    Vocab.live_built_in(): a form the person kept as heard is not live,
+    so a proposal to restore it stands. Equal word counts, and every word
+    that differs is such a reversal."""
+    if not keep or change.get("kind") != "replace":
+        return False
+    bw, aw = words(change.get("before", "")), words(change.get("after", ""))
+    if len(bw) != len(aw):
+        return False
+    moved = [(b, a) for b, a in zip(bw, aw) if b.lower() != a.lower()]
+    return bool(moved) and all(vocab_mod.undoes_built_in(b, a, keep)
+                               for b, a in moved)
+
+
+def _keeping(changes: list[dict], keep) -> list[dict]:
+    """`changes` without the ones that undo a live built-in pair."""
+    out = [c for c in changes if not undoes_built_in(c, keep)]
+    if len(out) != len(changes):
+        # D8: a count, never the words
+        log.info("second reading: %d change(s) that would undo the "
+                 "product's own name dropped", len(changes) - len(out))
+    return out
+
+
 def read_one(item, transcriber, *, reader=None, model_lock=None, pause=None,
              glossary=(), context=(), max_changes: int = 4,
-             witness: int = 2, repair=None) -> dict | None:
+             witness: int = 2, repair=None, keep=()) -> dict | None:
     """Read one recording. The result dict (what the sidecar keeps), or
     None when `pause` asked to stop — the clip stays unread and is taken
     from the top later.
@@ -663,10 +729,11 @@ def read_one(item, transcriber, *, reader=None, model_lock=None, pause=None,
         proposals = reader.ask(final, texts, glossary, context)
         if proposals is not None:
             used_llm = True
-            changes += validate(final, proposals, texts,
-                                taken=[tuple(tail["span"])] if tail else (),
-                                max_changes=max_changes, glossary=glossary,
-                                witness=witness)
+            changes += _keeping(validate(
+                final, proposals, texts,
+                taken=[tuple(tail["span"])] if tail else (),
+                max_changes=max_changes, glossary=glossary,
+                witness=witness), keep)
     used_repair = False
     if repair is not None and not (meta.get("repair") or "").strip() \
             and len(changes) < max_changes:
@@ -678,10 +745,10 @@ def read_one(item, transcriber, *, reader=None, model_lock=None, pause=None,
             repaired = None
         if repaired and repaired.strip() and repaired.strip() != final:
             used_repair = True
-            changes += changes_from_repair(
+            changes += _keeping(changes_from_repair(
                 final, repaired.strip(), texts,
                 taken=[tuple(c["span"]) for c in changes],
-                max_changes=max_changes - len(changes))
+                max_changes=max_changes - len(changes)), keep)
     changes = changes[:max_changes]
     return {"engine": ENGINE,
             "when": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -735,6 +802,14 @@ def decoder_form(text: str, raw: str, span) -> str:
             or hi - lo > vocab_mod.MAX_SPAN_WORDS:
         return ""
     return " ".join(rw[lo:hi])
+
+
+def _live_built_in(vocab) -> list[tuple[str, str]]:
+    """vocab.live_built_in(), or nothing from a missing or broken store."""
+    try:
+        return list(vocab.live_built_in())
+    except Exception:                     # noqa: BLE001 — a broken store
+        return []
 
 
 def glossary_for(vocab, text: str, limit: int = 30) -> list[tuple[str, str]]:
@@ -960,6 +1035,22 @@ class Store:
             self._save(data)
 
 
+def still_pending(path, sid: str) -> bool:
+    """Is proposal `sid` still a question? What the card asks before it
+    shows a proposal that waited its turn, and once a second about the
+    one on screen: the desk and the phone answer straight into this
+    file, from another process or another thread, and tell nobody.
+
+    A Store of its own on purpose. The card's loop is where a click has
+    to feel immediate, and the engine's store holds its lock across the
+    lock file's wait (up to five seconds when another process has it);
+    a read needs neither. False ONLY for a proposal that is there and
+    answered: one that is not in the file, or a file that would not
+    read, is not an answer."""
+    item = Store(path).get(str(sid))
+    return item is None or item.get("status", PENDING) == PENDING
+
+
 def suggestion_from(item, result: dict, *, hwnd: int = 0) -> dict:
     """The store's record of one reading with changes in it."""
     meta = item.meta
@@ -993,7 +1084,8 @@ class Engine:
 
     def __init__(self, cfg, transcriber, vocab, recent, store: Store, *,
                  model_lock, quiet, app_dir: Path, on_suggest=None,
-                 on_accept=None, reader=None, corpus=None, repair=None):
+                 on_accept=None, reader=None, corpus=None, repair=None,
+                 grace_s: float = 0.0):
         import study as study_mod
 
         self._cfg = cfg
@@ -1004,6 +1096,9 @@ class Engine:
         self.store = store
         self._model_lock = model_lock
         self._quiet = quiet
+        # How long quiet must hold before a reading starts (GRACE_S from
+        # the app; 0, the old way, for a caller that drives _read itself)
+        self._grace_s = max(0.0, float(grace_s))
         self._on_suggest = on_suggest
         self._on_accept = on_accept
         # The local context pass behind the paste (read_one's `repair`);
@@ -1084,16 +1179,28 @@ class Engine:
         return self._spent["llm"] < self._rcfg.llm_per_day
 
     def _wait_quiet(self, limit_s: float = 90.0) -> None:
-        """Give a dictation in flight the GPU first. Bounded: the lock
-        protects correctness, this only protects latency."""
+        """Give a dictation in flight the GPU first — and, before a
+        reading STARTS, the moment after one (`grace_s`): quiet must have
+        held that long without a break, so a press inside it starts the
+        count again. Bounded: the lock protects correctness, this only
+        protects latency. The checks between the reading's decodes
+        (read_one's `pause`) are the same quiet as ever, with no grace."""
         deadline = time.monotonic() + limit_s
+        since = None
         while not self._stop.is_set() and time.monotonic() < deadline:
             try:
-                if self._quiet():
-                    return
+                quiet = self._quiet()
             except Exception:             # noqa: BLE001
                 return
-            time.sleep(0.2)
+            now = time.monotonic()
+            if not quiet:
+                since = None
+            else:
+                since = now if since is None else since
+                if now - since >= self._grace_s:
+                    return
+            time.sleep(0.2 if not quiet else
+                       max(0.0, min(0.2, since + self._grace_s - now)))
 
     # No "the sentences before this one" for the model, deliberately: the
     # first live card (2026-09-02) flipped a correct word because the
@@ -1120,7 +1227,8 @@ class Engine:
                                   (item.meta.get("text") or "")),
             max_changes=self._rcfg.max_changes,
             witness=int(getattr(self._rcfg, "witness", 2)),
-            repair=self._repair)
+            repair=self._repair,
+            keep=_live_built_in(self._vocab))
         if result is None:
             # A dictation took the GPU mid-reading. Back of the queue,
             # a little later; after six tries it is read regardless.
@@ -1160,6 +1268,19 @@ class Engine:
         log.info("second reading of %s proposes %d change(s)",
                  item.wav_path.name, len(suggestion["changes"]))
         if card and self._on_suggest is not None:
+            # Only the strong family pops up ([review] card_families):
+            # the rest are in the pile already (store.add above), as a
+            # card he let run out would be. Family names only (D8).
+            families = getattr(self._rcfg, "card_families", FAMILIES)
+            if not carded(suggestion, families):
+                # the family NAMES, worked out before the call, so the log
+                # line is handed names and never the changes themselves
+                # (test_app_log_never_quotes_text reads every log call)
+                kinds = ", ".join(sorted({str(c.get("family") or "context")
+                                          for c in suggestion["changes"]}))
+                log.info("second reading of %s: in the pile, no card (%s)",
+                         item.wav_path.name, kinds)
+                return
             try:
                 self._on_suggest(suggestion)
                 self.store.mark_shown(suggestion["id"])
@@ -1327,11 +1448,11 @@ def review_all(cfg, app_dir: Path, pause_s: float = 4.0) -> int:
                         replace_after_hits=cfg.vocab.replace_after_hits,
                         hebrew_after_hits=getattr(cfg.vocab,
                                                   "hebrew_after_hits", 3))
-    from transcribers import local_kwargs
+    from transcribers import configure, local_kwargs
     from transcribers.local_whisper import LocalWhisperTranscriber
     print(f"{len(labelled)} labelled clip(s). Loading the models...")
-    transcriber = LocalWhisperTranscriber(
-        **local_kwargs(cfg, v.hotwords if cfg.vocab.enabled else None))
+    transcriber = configure(LocalWhisperTranscriber(
+        **local_kwargs(cfg, v.hotwords if cfg.vocab.enabled else None)), cfg)
     reader = Reader(cfg, local=bool(getattr(cfg.review, "local_model",
                                             False)))
 
@@ -1357,7 +1478,8 @@ def review_all(cfg, app_dir: Path, pause_s: float = 4.0) -> int:
         result = read_one(item, transcriber, reader=reader,
                           glossary=glossary_for(v, live),
                           max_changes=cfg.review.max_changes,
-                          witness=int(getattr(cfg.review, "witness", 2)))
+                          witness=int(getattr(cfg.review, "witness", 2)),
+                          keep=_live_built_in(v))
         if result is None:
             continue
         totals["clips"] += 1

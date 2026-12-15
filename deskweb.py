@@ -71,6 +71,12 @@ log = logging.getLogger("app")
 #: The bar's places, in the Tk desk's order (dashboard.NAV) — every one
 #: drawn here.
 PLACES = ("Home", "Corrections", "Said", "Keys", "Settings")
+#: The line under every request to join that has an Approve (Home, the
+#: Settings card; the same words in dashboard.py and desk_settings.py). The
+#: name on a request is the asker's own word, and the code protects only a
+#: person who is looking at the new device (audit 2026-11-09, F10).
+JOIN_ONLY_IF = ("Approve only if you are adding this device yourself, right now, "
+                "and its screen shows the same code.")
 #: The most Home holds (dashboard.PILE_CAP).
 PILE_CAP = 3
 #: The page is drawn for this client area (the Tk desk's W, H).
@@ -128,6 +134,9 @@ CAPTURE_SUFFIXES = (".png", ".jpg", ".jpeg", ".mp4")
 #: the app's worker to carry the copy up before it says "on its way".
 REPORT_WHERE = "Home"
 REPORT_SEND_WAIT_S = 12.0
+#: Home's row on a further PC (dashboard._waiting_phone says the same).
+PHONE_ASK = ("It joined your account on your other PC. Allow it, and at home it dictates "
+             "straight to this PC. Windows will ask you once.")
 #: What the screenshot is shown as on the preview (problems.THUMB_MAX).
 REPORT_THUMB_PX = 220
 #: The plain words for each piece of the copy that travels — the Tk
@@ -142,8 +151,8 @@ LANDING_STORED = ("What is stored: an account id and the e-mail of the Google ac
                   "you choose; this PC's name, the app's version and Windows'. The server "
                   "is DeskIT's own (Supabase, Frankfurt). Only your voice never leaves this "
                   "PC: your learned words and settings are kept in your account, and so are "
-                  "what you said and your cloud keys, locked with a key only your own PCs "
-                  "hold. Settings > Privacy > Withdraw turns this off.")
+                  "what you said and your cloud keys, locked with a key only your own devices "
+                  "hold. Settings > Account > Withdraw turns this off.")
 LANDING_WAITING = "Waiting for Google's sign-in page in your browser…"
 #: A recovery key as a person types it: Crockford letters and digits in
 #: six groups, with or without the dashes and spaces between them.
@@ -182,6 +191,56 @@ def human_time(seconds: float) -> str:
     if seconds < 3600:
         return f"{seconds // 60}m"
     return f"{seconds // 3600}h {(seconds % 3600) // 60:02d}m"
+
+
+def running_for(seconds: float) -> str:
+    """The bar's word for how long the app has been up, in plain rounded
+    words: "2 days", never "up 60h 22m" (the 2026-11-09 audit: the
+    minutes were the developer's). Rounded DOWN — "2 days" is a floor
+    that stays true for the whole of the third.
+
+    SHORT, because it shares the state chip with the state's word: the
+    chip is a fixed 208 px (bplus.css .chip, so nothing in the bar moves
+    when the state changes), which leaves 160 px for the word, a 10 px
+    gap and this. "on for 59 minutes" (99 px) beside "Locked on" ran the
+    two together as "Locked onon for 59 minutes" (his 1.0.11 screenshot,
+    2026-12-06), and beside "Transcribing" (79 px, the widest word in
+    LOOKS) it spilled out of the chip. Measured in the desk's own page
+    (Rubik, 12 px): "just started" 65 px, "59 min" 39, "23 hours" 50,
+    "99 days" 44 — each fits beside "Transcribing" with the gap, and the
+    meta, not the word, gives way with an ellipsis if one ever does
+    not."""
+    seconds = int(max(0, seconds))
+    if seconds < 120:
+        return "just started"
+    if seconds < 3600:
+        return f"{seconds // 60} min"
+    hours = seconds // 3600
+    if hours < 48:
+        return "1 hour" if hours == 1 else f"{hours} hours"
+    return f"{seconds // 86400} days"
+
+
+#: What the learned words the decoder is handed (vocab's hotwords) are
+#: called on a screen — "in the decoder's prompt" was the developer's
+#: name for it (the 2026-11-09 audit). Corrections and Said, both desks.
+LISTENED_FOR = "listened for as you speak"
+
+
+def listens_for(cap) -> str:
+    """The one sentence under the vocabulary about those words."""
+    return (f"It listens for the best {cap} of them as you speak." if cap
+            else "It listens for the best of them as you speak.")
+
+
+def asks(row: dict) -> bool:
+    """Whether a row of the pile wants an answer. A row with nothing to
+    press asks nothing (the downloads row: "nothing to press"); a message
+    asks only when it is a request for input — a Claude FINISH is news,
+    and 87 of the last 100 cards were finishes (AGENTS.md rule 7), so
+    counting them made the title say "three things want an answer" over
+    one question and two pieces of news (the 2026-11-09 audit)."""
+    return bool(row.get("asks", bool(row.get("buttons"))))
 
 
 def stamp_of(text: str, fmt: str) -> float:
@@ -305,13 +364,10 @@ def change_segments(text: str, changes: list) -> tuple[list[dict], int]:
     return segs, len(kept)
 
 
-def _without_phone(reply):
-    """status() carries the phone link and its token; the page never
-    needs them and a page is not where a secret goes (webdesk.py)."""
-    if isinstance(reply, dict):
-        reply = dict(reply)
-        reply.pop("phone", None)
-    return reply
+def _phone_on(reply) -> bool:
+    """The footer's "phone live": the phone's door is open."""
+    info = (reply or {}).get("phone")
+    return bool(isinstance(info, dict) and info.get("on"))
 
 
 def copy_text(text: str, secret: bool = False) -> bool:
@@ -375,6 +431,48 @@ def _words_of(e: Exception) -> str:
 # ------------------------------------------------------------- the model
 
 
+def _thumb_uri(image) -> str:
+    """A picture as the small PNG data URI the report's preview shows."""
+    try:
+        import base64
+        import io
+        small = image.copy()
+        small.thumbnail((REPORT_THUMB_PX, REPORT_THUMB_PX))
+        buf = io.BytesIO()
+        small.save(buf, "PNG")
+        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    except Exception:                     # noqa: BLE001 — a thumbnail is a bonus
+        return ""
+
+
+def _verb(do) -> str:
+    """A press's name as app.log may print it: the desk's own verbs are
+    short dotted words, and anything else the page sent is not echoed."""
+    do = str(do)
+    return do if len(do) <= 40 and all(c.isascii() and (c.isalnum() or c in "._")
+                                       for c in do) else "a press"
+
+
+def failure_reason(e: BaseException) -> str:
+    """Why a press failed, for app.log: the exception's type, the OS's own
+    words and number for an OSError, and where it was raised. Never
+    str(e): a message can carry a word of his (a proposal's, a report's
+    line) or a whole path, and app.log quotes neither (D8)."""
+    parts = [type(e).__name__]
+    if isinstance(e, OSError):
+        number = getattr(e, "winerror", None) or e.errno
+        if number:
+            parts.append(f"error {number}")
+        if e.strerror:
+            parts.append(str(e.strerror)[:80])
+    tb = e.__traceback__
+    while tb is not None and tb.tb_next is not None:
+        tb = tb.tb_next
+    if tb is not None:
+        parts.append(f"at {Path(tb.tb_frame.f_code.co_filename).name}:{tb.tb_lineno}")
+    return ", ".join(parts)
+
+
 class Model:
     """Home, as data, and what its buttons do. One per window; the
     page's calls arrive on threads of their own, so every public method
@@ -406,6 +504,12 @@ class Model:
         #: the report sheet while it is up (report.open .. report.close):
         #: the screen as it was a moment before, in memory only
         self._report: dict | None = None
+        #: reports the report key left for their preview that this window
+        #: has put up (dashboard._previewed): once per report, and the
+        #: problems.json it last looked in, so a poll reads it only when
+        #: it changed
+        self._previewed: set[str] = set()
+        self._waiting_stamp = None
         #: the account lock's answers on Home: the recovery key just made
         #: (memory only, never logged, until Done), the field for typing
         #: one, and "Sign out of every PC?" asked on the changed-lock row
@@ -450,8 +554,8 @@ class Model:
             # Within a second of a press the app may not have caught up,
             # and a status from before the press would flip the button
             # back for one frame (dashboard._refresh).
-            self.phone_live = bool((reply or {}).get("phone"))
-            self.status = _without_phone(reply or {})
+            self.phone_live = _phone_on(reply)
+            self.status = reply or {}
             self.running = bool(reply) and self.status.get("stage") == "running"
         stamp = history.stamp()
         if stamp != self._log_stamp:
@@ -478,7 +582,7 @@ class Model:
         return ("ready" if starting and s.get("silent_s", 0) > 45 else
                 "starting" if starting else
                 "stopped" if not s else
-                "off" if model == "off" else
+                "off" if model == "off" and not s.get("paused") else
                 "loading" if model in ("loading", "unloading") else
                 s.get("activity") or "ready")
 
@@ -489,17 +593,26 @@ class Model:
         model = s.get("model") or "on"
         uptime = s.get("uptime_s")
         awake = (s.get("awake") or {}) if self.running else {}
-        run = ("Start" if not s or model == "off" else
-               "Loading…" if model in ("loading", "unloading") else
-               "Resume" if s.get("paused") else "Pause")
+        # A pause outranks the model's word: the keys are dead while it
+        # stands, model or no model, and this is the button that lifts it.
+        run = ("Start" if not s else
+               "Resume" if s.get("paused") else
+               "Start" if model == "off" else
+               "Loading…" if model in ("loading", "unloading") else "Pause")
         return {
             "lamp": lamp, "word": word,
-            "meta": f"up {human_time(uptime)}" if uptime else "not running",
+            "meta": running_for(uptime) if uptime else "not running",
             "run": run,
-            # Stop only while there is a model to stop; Screens off with
-            # it (dashboard._paint_bar_buttons, his rule of 2026-09-07)
+            # Stop only while there is a model to stop (his rule of
+            # 2026-09-07). Screens off asks for no model, so it stays for
+            # as long as the app answers (dashboard._paint_bar_buttons,
+            # his word of 2026-11-06).
             "stop": bool(s) and model not in ("off", "unloading"),
             "screens": "Screens on" if awake.get("dark") else "Screens off",
+            "screens_up": self.running,
+            # whether a hold key would be heard right now: Home says
+            # "hold ... and speak" only then
+            "hears": bool(s) and model == "on" and not s.get("paused"),
             "dev": "DEV" if paths.DEVELOPER else "",
         }
 
@@ -531,6 +644,8 @@ class Model:
             rows.append({
                 "id": f"notify:{ident}", "kind": "notify", "at": at,
                 "source": str(item.get("source") or ""),
+                # only a request for input waits on him; a finish is news
+                "asks": str(item.get("kind") or "info") == "input",
                 "tone": {"done": "ok", "input": "q", "error": "bad"}.get(
                     str(item.get("kind") or "info"), "q"),
                 "glyph": "bell",
@@ -560,10 +675,13 @@ class Model:
             row = {"id": f"review:{sid}", "kind": "review", "at": at,
                    "tone": "q", "glyph": "edit", "title": "Second reading",
                    "rtl": is_rtl(heard_text or proposed),
-                   "buttons": [{"label": "Yes", "tone": "primary",
-                                "act": "review.accepted", "arg": sid},
-                               {"label": "No", "tone": "quiet",
-                                "act": "review.rejected", "arg": sid}]}
+                   # No, then Yes: Yes is the right-hand one, as on the
+                   # card and the shelf (review_card's ONE DECISION,
+                   # 2026-11-27)
+                   "buttons": [{"label": "No", "tone": "quiet",
+                                "act": "review.rejected", "arg": sid},
+                               {"label": "Yes", "tone": "primary",
+                                "act": "review.accepted", "arg": sid}]}
             count = (f"{count_word(len(changes)).lower()} word"
                      f"{'' if len(changes) == 1 else 's'}")
             first = changes[0] if changes else {}
@@ -614,24 +732,17 @@ class Model:
         except Exception:                 # noqa: BLE001
             return []
         rows, now = [], self._stamp()
-        for kind in stale:
-            words = cc.TEXTS.get(kind) or {}
-            blocks = dict(words.get("blocks") or ())
-            what = str(blocks.get(cc.WHAT, "")).rstrip(".")
-            whom = str(blocks.get(cc.WHOM, "")).split(" — ")[0].rstrip(".")
-            off = str(blocks.get(cc.OFF, "")).rstrip(".")
-            changed = str(words.get("changed") or "")
+        for asked in cc.asked_again(stale):
+            arg = ",".join(asked["kinds"])
             rows.append({
-                "id": f"consent:{kind}", "kind": "consent", "at": now + 3,
+                "id": f"consent:{asked['kinds'][0]}", "kind": "consent", "at": now + 3,
                 "tone": "warn", "glyph": "globe",
-                "title": str(words.get("title", kind)), "meta": "the words changed",
-                "text": f"Say yes again? {changed}" if changed
-                        else f"Say yes again? What leaves: {what}.",
-                "rtl": False, "note": f"To {whom}, on your own key. Off again: {off}.",
+                "title": asked["title"], "meta": "the words changed",
+                "text": asked["text"], "rtl": False, "note": asked["note"],
                 "buttons": [{"label": "Turn on", "tone": "primary",
-                             "act": "consent.on", "arg": kind},
+                             "act": "consent.on", "arg": arg},
                             {"label": "Not now", "tone": "quiet",
-                             "act": "consent.later", "arg": kind}],
+                             "act": "consent.later", "arg": arg}],
             })
         return rows
 
@@ -700,6 +811,16 @@ class Model:
             return []
         row = {"id": "update", "kind": "update", "at": self._stamp(), "tone": "q",
                "glyph": "download", "title": "A newer version", "meta": "", "rtl": False}
+        if not getattr(rel, "checked", False) and not s.get("winget_command"):
+            # the feed's signature did not verify (updates.py): news, never
+            # a download — the website is the way to it
+            import updates
+            row.update(tone="warn",
+                       text=f"DeskIT {rel.version} is out. {updates.UNCHECKED_WORDS}",
+                       note="Your copy keeps working as it is.",
+                       buttons=[{"label": "Open the website", "tone": "primary",
+                                 "act": "update.site"}])
+            return [row]
         if self._too_old_for(rel):
             row.update(tone="warn",
                        text=f"DeskIT {rel.version} is available, but this copy's settings are "
@@ -738,11 +859,19 @@ class Model:
             parts = dl.get("parts") or {}
             downloading = "model" in parts
             pct = int(round(float(dl.get("fraction") or 0) * 100))
+            why = " ".join(str(dl.get("why") or "").split())
+            if dl.get("offline"):
+                text = "Downloading app parts — waiting for the connection"
+            elif why:
+                # a part failed and waits for its retry (a certificate that
+                # could not be checked, say): its reason, not a % that stands
+                text = f"Downloading app parts — trying again: {why}"
+            else:
+                text = f"Downloading app parts — {pct}%"
             rows.append({
                 "id": "downloads", "kind": "hardware", "at": now, "tone": "q", "glyph": "chip",
                 "title": "This computer", "meta": "",
-                "text": (f"Downloading app parts — {pct}%" if not dl.get("offline")
-                         else "Downloading app parts — waiting for the connection"),
+                "text": text,
                 "rtl": False,
                 "note": ("Once, in the background. Dictation starts the moment the "
                          "Hebrew model lands." if parts.get("model") not in (None, "done")
@@ -821,11 +950,13 @@ class Model:
     def _lock_rows(self) -> list[dict]:
         """dashboard._waiting_lock and _lock_changed_rows, with their
         answers on the rows (the owner, 2026-09-21: "not outside DeskIT —
-        inside, on Home"): another PC asking to join, with its code and
-        Approve / Not now; this PC waiting for its other PC, with the
-        code — and the recovery key typed into the row; a fresh recovery
-        key, shown once, until Done; the changed lock's It wasn't me / It
-        was me; and while the account has none, Make a recovery key."""
+        inside, on Home"): another device asking to join, with its code
+        and Approve / Not now; this PC waiting for another device of the
+        account, with the code — and the recovery key typed into the row;
+        a fresh recovery key, shown once, until Done; the changed lock's
+        It wasn't me / It was me; and while the account has none, Make a
+        recovery key, once a sync is on or the account has a phone (a lock
+        held with both syncs off asks nothing: ``quiet``)."""
         lock = self._lock_info()
         if not lock:
             self._lock_typing = self._lock_asking = False
@@ -842,7 +973,7 @@ class Model:
         if self._lock_fresh:
             rows.append(row(
                 "lock:fresh", now + 2, "warn", "keep it somewhere safe, it is shown once",
-                "With it, a PC with no other PC of yours at hand can open your account. "
+                "With it, a PC with no other device of yours at hand can open your account. "
                 "Making a new one replaces it.",
                 [{"label": "Copy", "tone": "primary", "act": "lock.copy"},
                  {"label": "Done", "tone": "quiet", "act": "lock.done"}],
@@ -850,14 +981,14 @@ class Model:
         rows += self._lock_changed_rows(lock, now, row)
         for ask in lock.get("pending") or []:
             ident = str(ask.get("id") or "")
-            name = str(ask.get("name") or "Another PC")
+            name = str(ask.get("name") or "Another device")
             if ask.get("twins"):
                 # two open requests from one PC: one of them is somebody
                 # else's copy (the audit's A74) — nothing to approve
                 rows.append(row(
                     f"lock:ask:{ident}", now + 1, "bad",
                     f"Two requests say they are {name} — neither can be approved",
-                    f"One of them is not your PC. On {name}, sign out and sign in again to "
+                    f"One of them is not yours. On {name}, sign out and sign in again to "
                     "ask afresh. Nobody of yours asking right now? Settings > Account > "
                     "Sign out of every PC — it ends every session of your account, "
                     "anyone else's too.",
@@ -868,46 +999,67 @@ class Model:
                 f"lock:ask:{ident}", now + 1, "warn",
                 f"{name} asks to join your account — its screen must show "
                 f"{ask.get('code') or '?'}",
-                "Approve only if the code is exactly that. It then gets your account's key: "
-                "your cloud keys and what you said open there too, and the key crosses "
-                "sealed — the server cannot read it.",
+                # two lines on Home: the rule first, what it hands over after
+                f"{JOIN_ONLY_IF} It then opens what you said and your cloud keys.",
                 [{"label": "Approve", "tone": "primary", "act": "lock.approve", "arg": ident},
                  {"label": "Not now", "tone": "quiet", "act": "lock.decline", "arg": ident}]))
         if lock.get("state") == "waiting":
-            note = ("Open the desk on your other PC and press Approve. Until then this PC has "
-                    "your words and settings; what you said and your cloud keys stay locked. "
-                    "No other PC at hand? Type the recovery key DeskIT made for you.")
+            code = lock.get("code") or "…"
+            note = ("Open the desk on your other PC, or open DeskIT on your phone. If it shows "
+                    "this code, press Approve there and Same code here, in either order.")
+            if lock.get("same"):
+                note = ("Now press Approve there: the desk on your other PC, or DeskIT on your "
+                        "phone. Until then what you said and your cloud keys stay locked.")
             if lock.get("error"):
                 note = f"{lock['error']}  ·  {note}"
             if self._lock_typing:
                 rows.append(row(
                     "lock:waiting", now, "warn",
-                    f"Waiting for your other PC to approve this one — Home there must show "
-                    f"{lock.get('code') or '…'}",
+                    f"Waiting for another device of yours to approve this PC — its screen must show "
+                    f"{code}",
                     "Your recovery key — 24 letters and digits in six groups:",
                     [{"label": "Open", "tone": "primary", "act": "lock.recover"},
                      {"label": "Cancel", "tone": "quiet", "act": "lock.cancel"}],
                     field="recovery"))
             else:
+                buttons = [{"label": "Type the recovery key", "tone": "quiet", "act": "lock.type"}]
+                if not lock.get("same"):
+                    buttons.insert(0, {"label": "Same code", "tone": "primary", "act": "lock.same",
+                                       "arg": lock.get("code")})
                 rows.append(row(
                     "lock:waiting", now, "warn",
-                    f"Waiting for your other PC to approve this one — Home there must show "
-                    f"{lock.get('code') or '…'}", note,
-                    [{"label": "Type the recovery key", "tone": "quiet", "act": "lock.type"}]))
+                    (f"You pressed Same code for {code} — waiting for your other device to "
+                     "approve this PC" if lock.get("same") else
+                     f"Waiting for another device of yours to approve this PC — its screen must "
+                     f"show {code}"), note, buttons))
         else:
             self._lock_typing = False
             if lock.get("state") == "have" and lock.get("recovery") is False \
-                    and not self._lock_fresh:
+                    and not self._lock_fresh and not lock.get("quiet"):
                 rows.append(row(
                     "lock:recovery", 0.0, "q",
                     "Make a recovery key — so a new PC of yours can open your account when "
                     "this one is gone",
                     "DeskIT makes it (24 characters) and shows it once; you keep it. What you "
-                    "said and your cloud keys are locked with a key only your PCs hold — "
-                    "without another PC or the recovery key, a new PC cannot open them.",
+                    "said and your cloud keys are locked with a key only your devices hold — "
+                    "without another device or the recovery key, a new PC cannot open them.",
                     [{"label": "Make a recovery key", "tone": "primary",
                       "act": "lock.recovery_new"}]))
         return rows
+
+    def _phone_rows(self) -> list[dict]:
+        """A further PC of the account: one row, and the door binds on Allow,
+        so Windows' dialog follows a press (dashboard._waiting_phone)."""
+        info = (self.status or {}).get("phone")
+        if not isinstance(info, dict) or not info.get("ask"):
+            return []
+        name = str((info.get("phones") or [{}])[0].get("name") or "Your phone")
+        return [{"id": "phone:allow", "kind": "phone", "at": self._stamp() + 1, "tone": "q",
+                 "glyph": "phone", "title": name, "meta": "",
+                 "text": "Your phone can use this PC too", "rtl": False,
+                 "note": PHONE_ASK,
+                 "buttons": [{"label": "Allow", "tone": "primary", "act": "phone.allow"},
+                             {"label": "Not now", "tone": "quiet", "act": "phone.notnow"}]}]
 
     def _lock_changed_rows(self, lock: dict, now: float, row) -> list[dict]:
         """dashboard._lock_changed_rows: the account's lock changed
@@ -926,8 +1078,8 @@ class Model:
                 "The lock of your account changed — not on this PC. Was it you?",
                 "Until you answer, what you said and your cloud keys stop syncing, both ways; "
                 "this PC keeps its key. It was you: this PC asks to join the new lock — "
-                "approve it from your other PC or type the recovery key. It wasn't: nothing "
-                "here changes.",
+                "approve it from another device of yours or type the recovery key. It wasn't: "
+                "nothing here changes.",
                 [{"label": "It wasn't me", "tone": "primary", "act": "lock.answer", "arg": "no"},
                  {"label": "It was me", "tone": "quiet", "act": "lock.answer", "arg": "yes"}])]
         if self._lock_asking:
@@ -954,7 +1106,7 @@ class Model:
     def _banner(self) -> dict | None:
         """dashboard._lock_banner: one line over every place but Home
         while the lock needs the person (the owner, 2026-09-21: "something
-        on every screen, up top") — another PC asking, with Approve / Not
+        on every screen, up top") — another device asking, with Approve / Not
         now; two requests from one name, or a lock changed elsewhere,
         with the way to Home; this PC waiting, with its code. Home
         carries the same as a row, so the frame does not draw it there."""
@@ -967,21 +1119,23 @@ class Model:
             return {"text": "The lock of your account changed — not on this PC. "
                             "Answer on Home.", "buttons": [home]}
         if pending and pending[0].get("twins"):
-            name = pending[0].get("name") or "another PC"
+            name = pending[0].get("name") or "another device"
             return {"text": f"Two requests say they are {name} — neither can be approved. "
                             f"See Home.", "buttons": [home]}
         if pending:
             ask = pending[0]
             ident = str(ask.get("id") or "")
-            return {"text": f"{ask.get('name') or 'Another PC'} asks to join your account — "
-                            f"its screen must show {ask.get('code') or '?'}",
+            return {"text": f"{ask.get('name') or 'Another device'} asks to join your account — "
+                            f"only if you are adding it right now: its screen shows "
+                            f"{ask.get('code') or '?'}",
                     "buttons": [{"label": "Approve", "tone": "primary", "act": "lock.approve",
                                  "arg": ident},
                                 {"label": "Not now", "tone": "quiet", "act": "lock.decline",
                                  "arg": ident}]}
         if lock.get("state") == "waiting":
-            return {"text": f"Waiting for your other PC to approve this one — Home there "
-                            f"must show {lock.get('code') or '…'}", "buttons": []}
+            return {"text": f"Waiting for another device of yours to approve this PC — its "
+                            f"screen must show {lock.get('code') or '…'}",
+                    "buttons": [] if lock.get("same") else [home]}
         return None
 
     def _stamp(self) -> float:
@@ -998,7 +1152,7 @@ class Model:
     def pile(self) -> list[dict]:
         self._now = time.time()
         items: list[dict] = []
-        for part in (self._consent_rows, self._lock_rows, self._update_rows,
+        for part in (self._consent_rows, self._lock_rows, self._phone_rows, self._update_rows,
                      self._needs_key_rows, self._hardware_rows, self._notify_rows,
                      self._review_rows):
             try:
@@ -1028,7 +1182,11 @@ class Model:
 
     def _last_capture(self):
         try:
-            folder = Path(getattr(config_mod.load_layered().capture, "folder", "") or "")
+            # resolved the way capture.py saves into it: the default is
+            # "{pictures}/DeskIT", and as a bare Path that folder never
+            # existed, so a copy on the default never showed a picture
+            named = str(getattr(config_mod.load_layered().capture, "folder", "") or "")
+            folder = paths.resolve_folder(named) if named else None
         except Exception:                 # noqa: BLE001
             return None
         if not folder or not folder.is_dir():
@@ -1053,47 +1211,89 @@ class Model:
         self._capture_seen = (seen, found)
         return found
 
+    #: how far back _said_today reads on a day the page's hundred events do
+    #: not reach the start of: his busiest day held 114 dictations (the
+    #: 2026-11-09 audit), and the hundred events are every kind together
+    TODAY_MOST = 2000
+
     def _said_today(self) -> int:
+        """Today's dictations. The page holds the last hundred events of
+        every kind, so on a day busier than that a count of them stopped
+        at whatever share of the day fit — the Said door said fewer than
+        were said. Read further back then, once per change of the log."""
         today = time.strftime("%Y-%m-%d")
-        return sum(1 for e in self._log
-                   if e.kind == "dictation" and e.when.strftime("%Y-%m-%d") == today)
+        key = (self._log_stamp, today, len(self._log))
+        if self._said_seen is not None and self._said_seen[0] == key:
+            return self._said_seen[1]
+        events = self._log
+        if len(events) >= 100 and events[-1].when.strftime("%Y-%m-%d") == today:
+            try:
+                events = history.load(self.TODAY_MOST)
+            except Exception:             # noqa: BLE001 — a log being rotated
+                pass
+        n = sum(1 for e in events
+                if e.kind == "dictation" and e.when.strftime("%Y-%m-%d") == today)
+        self._said_seen = (key, n)
+        return n
+
+    _said_seen = None
 
     def _rest(self) -> list[dict]:
+        """The rest of the DAY: what he said, took and looked up today.
+        It showed the newest of each whatever its date, so a quiet day
+        read as a picture from 2026-10-24 beside "0 today" and yesterday's
+        lookup (the 2026-11-09 audit). A line with nothing from today is
+        not drawn; the page says so when none is."""
+        today = time.strftime("%Y-%m-%d")
         lines = []
         said = next((e for e in self._log if e.kind == "dictation"), None)
-        if said is not None:
+        if said is not None and said.when.strftime("%Y-%m-%d") == today:
             lines.append({"label": "Said", "when": said.when.strftime("%H:%M"),
                           "text": said.text or "", "rtl": is_rtl(said.text),
                           "meta": f"{self._said_today()} today", "go": "Said"})
         took = self._last_capture()
-        if took is not None:
+        if took is not None and time.strftime("%Y-%m-%d", time.localtime(took[1])) == today:
             path, when, day = took
             lines.append({"label": "Took", "when": time.strftime("%H:%M", time.localtime(when)),
                           "text": f"{path.name}  ·  in {path.parent.name}\\", "rtl": False,
                           "meta": f"{day} today", "act": "open.capture"})
         looked = next((e for e in self._log if e.kind == "lookup"), None)
-        if looked is not None:
+        if looked is not None and looked.when.strftime("%Y-%m-%d") == today:
             text = looked.text or looked.source or ""
             lines.append({"label": "Looked up", "when": looked.when.strftime("%H:%M"),
                           "text": text, "rtl": is_rtl(text), "meta": "—", "go": "Said"})
         return lines
 
+    #: the rows of the pile whose answer is on the Settings place: the
+    #: update (About), the model and the graphics card (Dictation), a
+    #: missing cloud key (Privacy)
+    SETTINGS_KINDS = ("update", "hardware", "keys")
+
     def _doors(self, items: list[dict]) -> list[dict]:
-        import settings as settings_mod
+        """Each door's number is what its place holds NOW. Keys said
+        len(HOTKEY_FIELDS) and Settings len(TABS) — 16 and 8 on every
+        day of the year, and 16 was not even true: a key turned off is
+        not lit on the board (the 2026-11-09 audit). Keys counts the
+        bindings set, which is what the board lights (keycaps.bindings
+        skips an empty one); Settings counts what waits for him there."""
         learned = words_learned()
         proposals = sum(1 for i in items if i["kind"] == "review")
         tail = ("the words it has learned" if learned is None
                 else f"the {learned} words learned so far")
+        bound = sum(1 for raw in self._keys().values() if str(raw or "").strip())
+        waiting = sum(1 for i in items if i["kind"] in self.SETTINGS_KINDS and asks(i))
         return [
             {"place": "Corrections", "glyph": "edit", "n": proposals, "w": "corrections",
              "note": (f"waiting for a yes or no, and {tail}" if proposals
                       else f"nothing to look at, and {tail}")},
             {"place": "Said", "glyph": "history", "n": self._said_today(), "w": "said today",
              "note": "the last hundred of them, with the search over them"},
-            {"place": "Keys", "glyph": "keyboard", "n": len(config_mod.HOTKEY_FIELDS),
+            {"place": "Keys", "glyph": "keyboard", "n": bound,
              "w": "keys", "note": "every one of them lit on a drawn keyboard"},
-            {"place": "Settings", "glyph": "settings", "n": len(settings_mod.TABS),
-             "w": "settings tabs", "note": "everything you can change, in plain words"},
+            {"place": "Settings", "glyph": "settings", "n": waiting, "w": "to look at",
+             "note": ("waiting there, and everything you can change, in plain words"
+                      if waiting else
+                      "nothing waiting, and everything you can change, in plain words")},
         ]
 
     def _strip(self) -> dict:
@@ -1111,10 +1311,11 @@ class Model:
         else:
             sentence = "The machine sleeps on its own timer."
         model = self.status.get("model") or "on"
-        if self.running and model != "on":
+        if self.running and model != "on" and not self.status.get("paused"):
             sentence = ("The model is off — every key that needs no model works; "
                         "Start loads it again." if model == "off" else
-                        "The model is loading — about 25 seconds.")
+                        "The model is loading — every key that needs no model "
+                        "already works.")
         facts = [f"DeskIT {paths.DEV_TAG} {version.VERSION}".replace("  ", " ")]
         if version.BRANCH:
             facts.append(f"running {version.BRANCH}")
@@ -1124,17 +1325,29 @@ class Model:
         return {"awake": sentence, "phone": self.phone_live, "facts": facts}
 
     def _head(self, items: list[dict]) -> tuple[str, str]:
+        """The title counts what ASKS (see asks()); the line under it
+        says whether what he can see is all of the pile, finishes and
+        all, which stay in it."""
         count = len(items)
+        wanted = sum(1 for i in items if asks(i))
+        told = count - wanted             # here to read, asking nothing
         head = ("Nothing is waiting." if not count else
-                f"{count_word(count)} thing{'' if count == 1 else 's'} "
-                f"want{'s' if count == 1 else ''} an answer.")
+                "Nothing wants an answer." if not wanted else
+                f"{count_word(wanted)} thing{'' if wanted == 1 else 's'} "
+                f"want{'s' if wanted == 1 else ''} an answer.")
         extra = count - PILE_CAP
+        more = f"{count_word(told).lower()} more to read"
         sub = ("Nothing else on the desk needs you right now." if not count else
-               "It is here, and nothing else needs you right now." if count == 1 else
-               "They are all here, and nothing else needs you right now."
-               if count <= PILE_CAP else
                f"The newest {count_word(PILE_CAP).lower()} are here, and "
-               f"{count_word(extra).lower()} more {'is' if extra == 1 else 'are'} waiting.")
+               f"{count_word(extra).lower()} more {'is' if extra == 1 else 'are'} waiting."
+               if count > PILE_CAP else
+               ("It is here, and nothing else needs you right now." if count == 1 else
+                "They are all here, and nothing else needs you right now.") if not told else
+               (f"{count_word(count)} thing{'' if count == 1 else 's'} "
+                f"{'is' if count == 1 else 'are'} here to read, and nothing else needs you "
+                f"right now.") if not wanted else
+               f"{'It is' if wanted == 1 else 'They are'} here with {more}, and nothing "
+               f"else needs you right now.")
         return head, sub
 
     def _held(self) -> str:
@@ -1180,6 +1393,12 @@ class Model:
         encoded to JPEG on a thread of its own (350 ms of LANCZOS at
         4480x1440, which the sheet need not wait for); kept in this
         process's memory and written nowhere unless the report is sent."""
+        cur = self._report
+        if cur is not None and cur.get("item") and cur.get("stage") in ("waiting", "consent"):
+            # a report already filed is up (the key's, or this desk's at its
+            # consent): a new sheet over it would drop it unanswered, and
+            # _previewed means it would not come back in this window
+            return "a report is waiting for its answer on Home — Send or Keep it first"
         cfg, pcfg = self._problems_cfg()
         if pcfg is not None and not getattr(pcfg, "enabled", True):
             return "[problems] enabled is false — nothing is being reported or written"
@@ -1260,6 +1479,8 @@ class Model:
                 "off": "Sends only what you typed, with this copy's version and settings.",
                 "limit": int(problems.TEXT_MAX), "done": report.get("done"),
                 "preview": report.get("preview")}
+        if report["stage"] == "waiting":
+            view["item"] = str(report.get("item") or "")
         if report["stage"] == "consent":
             import consent_card as cc
             card = cc.card_for("report_upload")
@@ -1308,20 +1529,88 @@ class Model:
         for f in files:
             pieces.append({"what": REPORT_PIECES.get(str(f.get("name")), str(f.get("name"))),
                            "size": problem_card.size_word(int(f.get("bytes") or 0))})
-        thumb = ""
         image = (self._report or {}).get("image")
-        if toggles["shot"] and image is not None:
-            try:
-                import base64
-                import io
-                small = image.copy()
-                small.thumbnail((REPORT_THUMB_PX, REPORT_THUMB_PX))
-                buf = io.BytesIO()
-                small.save(buf, "PNG")
-                thumb = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
-            except Exception:             # noqa: BLE001 — a thumbnail is a bonus
-                thumb = ""
+        thumb = _thumb_uri(image) if toggles["shot"] and image is not None else ""
         return {"pieces": pieces, "row": text_row, "thumb": thumb}
+
+    @staticmethod
+    def _stored_preview(item: dict, attach: dict) -> dict:
+        """The same preview for a report that is already FILED (the report
+        key's, waiting): the pieces and the exact row from the stored row
+        and its toggles as he left them (problems.payload — what the
+        outbox gets), the pinned picture small."""
+        import problems
+        import problem_card
+        row, files = problems.payload(item, attach, app_dir=paths.DATA_DIR)
+        text_row = problems.preview_text(row)
+        pieces = [{"what": "What you typed, with this copy's version and settings",
+                   "size": problem_card.size_word(len(text_row.encode("utf-8")))}]
+        thumb = ""
+        for f in files:
+            name = str(f.get("name"))
+            pieces.append({"what": REPORT_PIECES.get(name, name),
+                           "size": problem_card.size_word(int(f.get("bytes") or 0))})
+            if name == "shot.jpg" and not thumb:
+                try:
+                    from PIL import Image
+                    with Image.open(str(f.get("path"))) as shot:
+                        thumb = _thumb_uri(shot.convert("RGB"))
+                except Exception:         # noqa: BLE001 — a thumbnail is a bonus
+                    thumb = ""
+        return {"pieces": pieces, "row": text_row, "thumb": thumb}
+
+    def _report_waiting(self) -> None:
+        """A report the report key left for its preview (main._problem_file:
+        Send ticked on the ctrl+alt+r card marks the row PREVIEW and opens
+        the desk; dashboard._preview_if_waiting). The app is another
+        process, so the row is the message: whenever problems.json changed
+        and no sheet is up, Home looks for the newest such row and puts the
+        sheet up on it at once — every piece and the exact row, then Send
+        or Keep on this PC, as the Tk desk's Preview does. Once per report
+        in this window: one he walks away from is kept on this PC (the Tk
+        rule: closing is keeping) and never comes back by itself.
+
+        Until 1.0.10 only the Tk desk looked, and the web desk every copy
+        opens did not, so a report the person had sent waited for ever
+        and never reached the outbox (the bug hunt, S1)."""
+        if self._report is not None:
+            return
+        import problems
+        path = paths.DATA_DIR / problems.STORE_NAME
+        try:
+            st = path.stat()
+            stamp = (st.st_size, st.st_mtime_ns)
+        except OSError:
+            return
+        if stamp == self._waiting_stamp:
+            return
+        try:
+            item = problems.awaiting_preview(problems.Store(path))
+        except Exception as e:            # noqa: BLE001 — a store being written
+            log.info("web desk: could not look for a report awaiting its preview: %s",
+                     type(e).__name__)
+            return
+        # stamped only after a read that worked: a store caught mid-write is
+        # looked at again on the next poll, not when problems.json next changes
+        self._waiting_stamp = stamp
+        ident = str((item or {}).get("id") or "")
+        if not ident or ident in self._previewed:
+            return
+        self._previewed.add(ident)
+        attach = item.get("attach") if isinstance(item.get("attach"), dict) \
+            else problems.attach_defaults(str(item.get("kind") or ""))
+        try:
+            preview = self._stored_preview(item, attach)
+        except Exception as e:            # noqa: BLE001
+            log.warning("web desk: report preview failed: %s", type(e).__name__)
+            preview = None
+        # the card asked for the gate before its box could be ticked; if it
+        # was withdrawn since, the sheet asks again, with the gate's words
+        stage = "waiting" if self._upload_allowed() else "consent"
+        self._report = {"stage": stage, "image": None, "jpeg": None, "last": None,
+                        "made": 0.0, "item": ident, "since": 0.0, "done": None,
+                        "preview": preview, "toggles": attach, "max_side": 0}
+        log.info("web desk: report %s is waiting for its preview — shown on Home", ident)
 
     def _report_send(self, arg) -> str:
         """[Send]: the report is FILED here first, always, exactly as the
@@ -1372,6 +1661,9 @@ class Model:
             return self._report_queue()
         store = problems.Store(paths.DATA_DIR / problems.STORE_NAME)
         problems.mark_preview(store, report["item"], toggles)
+        # this sheet's own question, not one the report key left: never
+        # put up again by _report_waiting
+        self._previewed.add(report["item"])
         report["stage"] = "consent"
         return ""
 
@@ -1431,7 +1723,13 @@ class Model:
         if do == "report.open":
             return self._report_open()
         if do in ("report.cancel", "report.close"):
-            # Cancel drops the picture unseen; Close is after the answer
+            # Cancel drops the picture unseen; Close is after the answer.
+            # A filed report still asking is KEPT: a preview walked away
+            # from must not turn into an upload (dashboard._report_preview)
+            if report is not None and report["stage"] in ("consent", "waiting"):
+                import problems
+                problems.keep_local(problems.Store(paths.DATA_DIR / problems.STORE_NAME),
+                                    report["item"])
             self._report = None
             return ""
         if report is None:
@@ -1454,8 +1752,20 @@ class Model:
             return ""
         if do == "report.send":
             return self._report_send(arg)
+        if do == "report.go":
+            # Send on a report the key filed: the gate was open, so the
+            # copy goes into the outbox now (dashboard's finish(True))
+            if report["stage"] != "waiting":
+                return "nothing is waiting for that answer"
+            if not self._upload_allowed():
+                # withdrawn in Settings > Privacy since the sheet went up:
+                # asked again at the press, as the desk's own Send does
+                report["stage"] = "consent"
+                return ""
+            return self._report_queue()
         if do in ("report.consent", "report.keep"):
-            if report["stage"] != "consent":
+            if report["stage"] not in ("consent", "waiting") \
+                    or (do == "report.consent" and report["stage"] != "consent"):
                 return "nothing is waiting for that answer"
             import problems
             if do == "report.keep":
@@ -1514,6 +1824,12 @@ class Model:
             verb = do.split(".", 1)[1]
             return self._said(self._ask("account", do=verb, kind=ident),
                               "approving" if verb == "approve" else "declined")
+        if do == "lock.same":
+            # the code this row showed, or nothing: a request made afresh
+            # meanwhile has another
+            if lock.get("state") != "waiting" or not arg or arg != lock.get("code"):
+                return "the code changed — look at it again"
+            return self._said(self._ask("account", do="same_code", kind=arg), "noted")
         if do == "lock.recover":
             # the typed key goes to the app over the pipe and nowhere
             # else: never a note, never a log line, never kept here
@@ -1580,7 +1896,7 @@ class Model:
                 said = str(info["last_error"])
                 try:
                     import sb
-                    gone = (sb.GONE_ELSEWHERE, sb.GONE_WORDS)
+                    gone = (sb.GONE_ELSEWHERE, sb.GONE_WORDS, sb.SESSION_WENT)
                 except Exception:         # noqa: BLE001
                     gone = ()
                 line = said[:200] if said in gone else f"Not signed in: {said}"[:200]
@@ -1642,6 +1958,11 @@ class Model:
             import webbrowser
             webbrowser.open(url)
             return ""
+        if do == "update.site":
+            import updates
+            import webbrowser
+            webbrowser.open(updates.WEBSITE)
+            return ""
         if do == "update.winget":
             command = str(s.get("winget_command") or "")
             if not command:
@@ -1697,6 +2018,8 @@ class Model:
         keys = self._keys()
         # the app's word when it answers; sb.py's own when it does not
         locked = bool(self.status.get("locked")) if self.status else self._signed_out()
+        if not locked:
+            self._report_waiting()
         _cfg, pcfg = self._problems_cfg()
         return {
             "ok": True,
@@ -1727,7 +2050,13 @@ class Model:
         with self._lock:
             if self._log_stamp is None:   # a press before the first read
                 self._poll()
-            note = self._do(str(do), arg)
+            try:
+                note = self._do(str(do), arg)
+            except Exception as e:        # noqa: BLE001 — words, not a traceback
+                # Until 1.0.10 nothing reached app.log (the bug hunt, M1):
+                # the bridge answered the type and the log stayed empty
+                log.info("web desk: %s failed: %s", _verb(do), failure_reason(e))
+                note = f"that did not work ({type(e).__name__})"
             # whatever the press wrote is read again, whatever its stat says
             self._kept.clear()
             home = self._home()
@@ -1740,8 +2069,8 @@ class Model:
         if isinstance(reply, dict) and reply.get("ok"):
             fresh = self._send("status", timeout_ms=1200)
             if isinstance(fresh, dict):
-                self.phone_live = bool(fresh.get("phone"))
-                self.status = _without_phone(fresh)
+                self.phone_live = _phone_on(fresh)
+                self.status = fresh
                 self.running = self.status.get("stage") == "running"
         return reply
 
@@ -1769,6 +2098,10 @@ class Model:
         return None
 
     def _do(self, do: str, arg) -> str:
+        if do in ("phone.allow", "phone.notnow"):
+            if do not in self._offered(self._phone_rows):
+                return "that question is not waiting"
+            return self._said(self._ask("phone", do=do.split(".", 1)[1]), "")
         if do in ("notify.dismiss", "notify.open"):
             ident = self._notify_id(arg)
             if ident is None:
@@ -1852,20 +2185,22 @@ class Model:
             except Exception as e:        # noqa: BLE001
                 log.warning("could not read the consents: %s", type(e).__name__)
                 return "could not record that"
-            kind = arg if isinstance(arg, str) else ""
-            if kind not in waiting:
+            kinds = arg.split(",") if isinstance(arg, str) else [""]
+            if not all(kind in waiting for kind in kinds):
                 return "that consent is not waiting for an answer"
             try:
-                privacy.grant(kind)
+                for kind in kinds:
+                    privacy.grant(kind)
             except Exception as e:        # noqa: BLE001
-                log.warning("could not record the consent for %s: %s", kind,
+                log.warning("could not record the consent for %s: %s", kinds,
                             type(e).__name__)
                 return "could not record that"
             return "turned on"
         if do == "consent.later":
             # only a gate that is asking: the page cannot grow this set
-            if isinstance(arg, str) and arg in self._consents_asking():
-                self._consent_later.add(arg)
+            kinds = arg.split(",") if isinstance(arg, str) else [""]
+            if all(kind in self._consents_asking() for kind in kinds):
+                self._consent_later.update(kinds)
             return ""
         if do == "keys.later":
             try:
@@ -1906,14 +2241,14 @@ class Model:
                 return f"could not do that ({type(e).__name__})"
             return "faster dictation is off — Settings > Dictation offers it again"
         if do in ("report.open", "report.cancel", "report.close", "report.preview",
-                  "report.send", "report.consent", "report.keep"):
+                  "report.send", "report.consent", "report.keep", "report.go"):
             return self._report_do(do, arg)
         if do in ("lock.copy", "lock.done", "lock.type", "lock.cancel", "lock.approve",
-                  "lock.decline", "lock.recover", "lock.answer", "lock.restore",
+                  "lock.decline", "lock.same", "lock.recover", "lock.answer", "lock.restore",
                   "lock.signout_ask", "lock.signout_keep", "lock.signout_all",
                   "lock.recovery_new"):
             return self._lock_do(do, arg)
-        if do in ("update.notes", "update.winget", "update.install"):
+        if do in ("update.notes", "update.winget", "update.install", "update.site"):
             return self._update_do(do)
         if do == "landing.signin":
             return self._landing_sign_in()
@@ -1931,9 +2266,13 @@ class Model:
             if singleton.is_running():
                 return "it is already running"
             self._busy_until = time.monotonic() + 2
-            return ("starting — the model takes about 25 seconds to load"
+            return ("starting — the keys in a moment, the model in about 25 seconds"
                     if launch.start_app() else "could not launch main.py — see app.log")
         model = self.status.get("model") or "on"
+        if self.status.get("paused"):
+            reply = self._ask("toggle")
+            return self._said(reply, "paused" if (reply or {}).get("paused")
+                              else "listening again")
         if model in ("loading", "unloading"):
             return "the model is on its way — a moment"
         if model == "off":

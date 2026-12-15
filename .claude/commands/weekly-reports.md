@@ -1,6 +1,6 @@
 ---
 description: Give every open report its turn — build every one whose answer is already on disk, set aside a tagged multiple-choice question for every one that is blocked, then ask them all at once with AskUserQuestion, write the summary, the plan and the archive, and never answer your own question.
-allowed-tools: Bash, Read, Write, Edit, Glob, Grep, AskUserQuestion
+allowed-tools: Read, Glob, Grep, AskUserQuestion
 ---
 
 # Weekly review of the problem reports

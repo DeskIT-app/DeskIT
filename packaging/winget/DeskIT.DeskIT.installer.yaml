@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
-PackageIdentifier: YoavShimron.DeskIT
+PackageIdentifier: DeskIT.DeskIT
 PackageVersion: x.y.z
 InstallerType: inno
 Scope: user
@@ -14,7 +14,7 @@ UpgradeBehavior: install
 ProductCode: "{9DE44D29-7270-4406-B00A-E6517B5629CE}_is1"
 AppsAndFeaturesEntries:
   - DisplayName: DeskIT
-    Publisher: Yoav Shimron
+    Publisher: DeskIT
     DisplayVersion: x.y.z
     ProductCode: "{9DE44D29-7270-4406-B00A-E6517B5629CE}_is1"
 Installers:

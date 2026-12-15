@@ -161,6 +161,12 @@ POLL_MS = 800
 # deadline on purpose: shorter, and the desk would come back over a
 # light that is still up.
 DOT_WAIT_S = 210.0
+# Under every request to join that has an Approve (Home, the Account card;
+# deskweb.JOIN_ONLY_IF holds the same words): the name on a request is the
+# asker's own word, and the code protects only a person who is looking at
+# the new device (audit 2026-11-09, security-server F10).
+JOIN_ONLY_IF = ("Approve only if you are adding this device yourself, right now, "
+                "and its screen shows the same code.")
 # THE PILE IS AS TALL AS ITS ROWS. It was a fixed 286 px card with a
 # scroller inside it and "+N more", and the owner's photograph of it
 # on 2026-09-07 was rows in the middle of an empty card: the card grew
@@ -1699,7 +1705,7 @@ class Dashboard:
                 files.append(None)
         status = self.status or {}
         return (tuple(files), self.running, status.get("model"),
-                status.get("phone"), repr(status.get("downloads")))
+                repr(status.get("phone")), repr(status.get("downloads")))
 
     @staticmethod
     def _vocab_cap():
@@ -2268,11 +2274,11 @@ class Dashboard:
                              cursor="hand2")
         p["more"].bind("<Button-1>", lambda _e: self._said_more())
 
-        tk.Label(self.sheet, text="Everything older is still in "
-                                 "transcripts.log, untouched.",
+        tk.Label(self.sheet, text="Everything older is still on this PC, "
+                                 "untouched.",
                  bg=ui.BG, fg=ui.FAINT, font=(ui.UI, 8)).place(x=PAD, y=624)
-        wide = widgets.button_width("Open transcripts.log", icon=True)
-        ui.Button(self.sheet, "Open transcripts.log",
+        wide = widgets.button_width("Open the file", icon=True)
+        ui.Button(self.sheet, "Open the file",
                   lambda: launch.open_path(history.LOG), w=wide, h=30,
                   quiet=True, bg=ui.BG,
                   icon=ui.ICON["file"]).place(x=PAD + SAID_W - wide, y=616)
@@ -2324,6 +2330,11 @@ class Dashboard:
           Pause, where it used to be 8.
         - Stop is not there at all while there is nothing to stop.
 
+        SCREENS OFF ASKS FOR NO MODEL, so since 2026-11-06 it no longer
+        leaves with Stop: his word, "features like taking a screenshot,
+        sleep mode ... need no model at all". With the model off the bar
+        is Screens off and Start; it goes only when no app answers.
+
         STOP TESTS USED TO BE HERE — in the bar for exactly as long
         as a nightly run had something to stop, with the uptime
         stepping aside for its 108 px. It left with the rest of the
@@ -2341,9 +2352,10 @@ class Dashboard:
         # available at the same moment, so three buttons would be two
         # lies — and it is the same key in the same pixels either way.
         model = self.status.get("model") or "on"
-        run.configure_text("Start" if not self.status or model == "off" else
-                           "Loading…" if model in ("loading", "unloading") else
-                           "Resume" if self.status.get("paused")
+        run.configure_text("Start" if not self.status else
+                           "Resume" if self.status.get("paused") else
+                           "Start" if model == "off" else
+                           "Loading…" if model in ("loading", "unloading")
                            else "Pause")
         # `awake` only ever comes back from a running app, so the word is
         # "Screens off" through a startup whatever the screens are doing.
@@ -2355,17 +2367,18 @@ class Dashboard:
         x = W - PAD
         run.place(x=x, y=12, anchor="ne")
         x -= BAR_RUN_W + BAR_GAP
-        # HIS RULE AGAIN with the model off and the process up: one
-        # button, Start. Stop has nothing left to unload, and Screens off
-        # goes with it so the bar reads the same way it does with nothing
-        # running — the key still works, and Settings > General has it.
-        if self.status and model not in ("off", "unloading"):
+        # HIS RULE AGAIN with the model off and the process up: Stop has
+        # nothing left to unload. Screens off stays while an app answers.
+        has_stop = bool(self.status) and model not in ("off", "unloading")
+        if has_stop or self.running:
             screens.place(x=x, y=12, anchor="ne")
             x -= self._screens_w + BAR_KEEP
+        else:
+            screens.place_forget()
+        if has_stop:
             stop.place(x=x, y=12, anchor="ne")
             x -= BAR_STOP_W + BAR_GAP
         else:
-            screens.place_forget()
             stop.place_forget()
         chip.show_meta(True)
         chip.place(x=x, y=TOP // 2, anchor="e")
@@ -2461,10 +2474,8 @@ class Dashboard:
             foot, bg=ui.BG, fg=ui.FAINT, font=(ui.UI, 8),
             text=("teaches it a word from what it just wrote  ·  " if teach
                   else "")
-            + ("the best of them go into the decoder's prompt before it "
-               f"listens — {cap} at a time" if cap else
-               "the best of them go into the decoder's prompt before it "
-               "listens")
+            + (f"it listens for the best {cap} of them as you speak" if cap
+               else "it listens for the best of them as you speak")
             + "  ·  a word corrected twice is fixed on every dictation")
         p["vocab_hot"].pack(side="left", padx=(10 if teach else 0, 0))
         self._corr_stamp = None
@@ -2540,8 +2551,8 @@ class Dashboard:
                     f"\u201c{self._words_query.strip()}\u201d")
         elif entries:
             head = (f"{len(entries)} word{'' if len(entries) == 1 else 's'} "
-                    f"it has learned to hear your way  ·  {len(hot)} in the "
-                    f"decoder's prompt  ·  {ready} fixed on every dictation")
+                    f"it has learned to hear your way  ·  {len(hot)} listened "
+                    f"for as you speak  ·  {ready} fixed on every dictation")
         else:
             head = "Nothing learned yet."
         p["corr_head"].config(text=head)
@@ -2768,7 +2779,7 @@ class Dashboard:
                             WORD_ROW_H / 2 + 3, fill=ui.ACCENT, width=0,
                             tags="hot")
             row.create_text(CW - 196, WORD_ROW_H / 2, anchor="w",
-                            text="in the prompt", fill=ui.DIM,
+                            text="listened for", fill=ui.DIM,
                             font=(ui.UI, 9), tags="hot")
         pen = row.create_text(CW - 56, WORD_ROW_H / 2, text="\ue70f",
                               fill=ui.BG, font=(ui.ICONS, 11), tags="pen")
@@ -2986,6 +2997,7 @@ class Dashboard:
         items: list[dict] = []
         items += self._waiting_consent()
         items += self._waiting_lock()
+        items += self._waiting_phone()
         items += self._waiting_update()
         items += self._waiting_keys()
         items += self._waiting_hardware()
@@ -3059,6 +3071,18 @@ class Dashboard:
         mb = rel.size / 1_048_576
         when = f", {rel.published[:10]}" if rel.published else ""
         buttons: list = []
+        if not getattr(rel, "checked", False) and not s.get("winget_command"):
+            # the feed's signature did not verify (updates.py): news, never
+            # a download — the website is the way to it
+            return [{
+                "at": time.time(), "kind": "update", "mark": "version",
+                "mark_colour": ui.AMBER, "eyebrow": "A newer version",
+                "eyebrow_right": False,
+                "text": f"DeskIT {rel.version} is out. {updates.UNCHECKED_WORDS}",
+                "note": "Your copy keeps working as it is.",
+                "buttons": [("Open the website", "gold",
+                             lambda: self._open_url(updates.WEBSITE))],
+            }]
         if self._too_old_for(rel):
             return [{
                 "at": time.time(), "kind": "update", "mark": "version",
@@ -3313,10 +3337,13 @@ class Dashboard:
         rows = []
         for item in pending:
             sid = str(item.get("id", ""))
-            buttons = [("Yes", "gold",
-                        lambda s=sid: self._review_decide(s, "accepted")),
-                       ("No", "quiet",
-                        lambda s=sid: self._review_decide(s, "rejected"))]
+            # No, then Yes: PileRow packs them left to right, so Yes is
+            # the right-hand one, as on the card, the shelf and the web
+            # desk (review_card's ONE DECISION, 2026-11-27)
+            buttons = [("No", "quiet",
+                        lambda s=sid: self._review_decide(s, "rejected")),
+                       ("Yes", "gold",
+                        lambda s=sid: self._review_decide(s, "accepted"))]
             said = self._change_bands(item, self._row_room(buttons))
             rows.append({
                 "at": self._stamp_of(item.get("when", ""),
@@ -4132,7 +4159,7 @@ class Dashboard:
 
         bits = []
         phone = (self.status or {}).get("phone")
-        bits.append("phone live" if phone else "phone off")
+        bits.append("phone live" if isinstance(phone, dict) and phone.get("on") else "phone off")
         bits.append(f"DeskIT {paths.DEV_TAG} {version.VERSION}".replace("  ", " "))
         if getattr(self, "branch", ""):
             bits.append(f"running {self.branch}")
@@ -4218,10 +4245,8 @@ class Dashboard:
         p["vocab_hot"] = tk.Label(
             body, bg=ui.CARD, fg=ui.FAINT, font=(ui.UI, 8), wraplength=inner,
             justify="left",
-            text=("The best of them go into the decoder's prompt before it "
-                  f"listens — {cap} at a time." if cap
-                  else "The best of them go into the decoder's prompt "
-                       "before it listens."))
+            text=(f"It listens for the best {cap} of them as you speak." if cap
+                  else "It listens for the best of them as you speak."))
         p["vocab_hot"].place(x=0, y=436)
 
     def _recent_pairs(self, limit: int) -> list:
@@ -6786,7 +6811,7 @@ class Dashboard:
     LAYOUT: dict[str, tuple[str, ...]] = {
         settings_mod.GENERAL: ("dot", "ON THE SCREEN", "THIS COMPUTER",
                                "WHERE FILES ARE SAVED", "updates", "awake"),
-        settings_mod.DICTATION: ("WHERE YOUR SPEECH BECOMES WORDS", "model",
+        settings_mod.DICTATION: ("model",
                                  "WHEN YOU DICTATE", "WORDS IT LEARNS",
                                  "THE TRANSLATE KEY"),
         settings_mod.SCREEN: ("recording", "SCREENSHOTS AND RECORDINGS",
@@ -6794,7 +6819,7 @@ class Dashboard:
                               "voice"),
         settings_mod.MESSAGES: ("MESSAGES FROM OTHER PROGRAMS", "claude",
                                 "sounds"),
-        settings_mod.PHONE: ("phone", "DICTATING FROM THE PHONE"),
+        settings_mod.PHONE: ("THE PHONE", "devices", "backup", "keyboard", "trouble"),
         settings_mod.ACCOUNT: ("account", "WHAT THE ACCOUNT MAY DO", "lock"),
         settings_mod.PRIVACY: ("keys", "WHAT MAY LEAVE THIS PC",
                                "connections", "said_file", "KEPT ON THIS PC"),
@@ -7053,7 +7078,14 @@ class Dashboard:
             row = next(s for s in privacy.status() if s["kind"] == kind)
         except Exception:
             row = {"open": False, "stale": False, "when": "", "gate": False}
-        if row["open"]:
+        # A retired gate (privacy.RETIRED, cloud_audio since 2026-11-27):
+        # nothing on this PC asks it, so no Turn on of any kind — only the
+        # record, and Withdraw while a yes from before is on file.
+        retired = kind in privacy.RETIRED
+        if retired:
+            text, colour = ((settings_mod.RETIRED_GATE_WORDS[1] if row.get("when")
+                             else settings_mod.RETIRED_GATE_WORDS[0]), ui.FAINT)
+        elif row["open"]:
             when = str(row.get("when", ""))[:10]
             text, colour = f"On since {when}", ui.FG
         elif row.get("stale"):
@@ -7063,21 +7095,21 @@ class Dashboard:
         else:
             text, colour = "Off — its card opens on first use", ui.FAINT
         x = right
-        if row["open"]:
+        if row["open"] or (retired and row.get("when")):
             button = ui.Button(card, "Withdraw",
                                lambda k=kind, s=setting: self._withdraw(k, s),
                                w=widgets.button_width("Withdraw"), h=30,
                                quiet=True)
             card.create_window(right, y - 2, window=button, anchor="ne")
             x = right - widgets.button_width("Withdraw") - 12
-        elif kind in privacy.SYNC_KINDS:
+        elif kind in privacy.SYNC_KINDS and not retired:
             button = ui.Button(card, "Turn on",
                                lambda k=kind: self._account_do("sync", "asking", kind=k),
                                w=widgets.button_width("Turn on"), h=30,
                                quiet=True)
             card.create_window(right, y - 2, window=button, anchor="ne")
             x = right - widgets.button_width("Turn on") - 12
-        elif row.get("stale"):
+        elif row.get("stale") and not retired:
             # The same yes Home's row gives (_consent_do), here too.
             button = ui.Button(card, "Turn on",
                                lambda k=kind, s=setting: self._turn_on(k, s),
@@ -7113,7 +7145,9 @@ class Dashboard:
             self._note(str(e))
             return
         self.parts["values"][setting.path] = False
-        self._note(f"{kind}: withdrawn — the local path answers from the "
+        self._note(f"{kind}: withdrawn — the old yes is gone"
+                   if kind in privacy.RETIRED else
+                   f"{kind}: withdrawn — the local path answers from the "
                    f"next press; the card will ask again when a feature "
                    f"needs the cloud")
         self._draw_settings()
@@ -7205,7 +7239,7 @@ class Dashboard:
         tk.Label(body, text="A B O U T", bg=ui.CARD, fg=ui.FAINT,
                  font=(ui.MEDIUM, 8)).place(x=0, y=0)
         tk.Label(body, text=f"DeskIT {version.VERSION} · Apache License 2.0 · "
-                            "Copyright 2026 Yoav Shimron",
+                            "© 2026 DeskIT",
                  bg=ui.CARD, fg=ui.FG, font=(ui.UI, 10)).place(x=0, y=22)
         # The licence line carries the version as well: this card can be
         # read on its own in a photograph of a report.
@@ -7418,9 +7452,9 @@ class Dashboard:
                     "leave it, it gives up on its own and the dot goes "
                     "back to being a button.")
         elif moved:
-            where = f"at {info.get('x')}, {info.get('y')}"
-            said = ("Where you dropped it, and the panel opens beside it "
-                    "there. Move the dot picks it up again; Back to the "
+            where = "where you dropped it"
+            said = ("The panel opens beside it there. Move the dot picks "
+                    "it up again; Back to the "
                     "corner sends it home to the "
                     f"{info.get('corner', 'bottom-right')} of your main "
                     "screen.")
@@ -7497,42 +7531,169 @@ class Dashboard:
         else:
             self._note("the dot did not move")
 
-    def _phone_block(self, scroller) -> None:
-        """The endpoint the Android keyboard talks to. 39 dictations and
-        228 notification relays came through it in ten days, announced at
-        every startup, with no screen of its own until now."""
-        card = ui.Card(scroller.inner, CW, 132, bg=ui.BG, pad=18)
+    def _devices_block(self, scroller) -> None:
+        """Your devices (desk_settings.device_rows, the web desk's words):
+        Forget asks in its own row."""
+        import desk_settings
+
+        rows = desk_settings.device_rows(self.status, getattr(self, "_phone_asking", ""))
+        error = str(desk_settings.phone_info(self.status).get("error") or "")
+        if len(rows) < 2 and not error:
+            return
+        card = ui.Card(scroller.inner, CW, 36 + 46 * len(rows) + (44 if error else 0), bg=ui.BG, pad=18)
         card.pack(anchor="w", pady=(0, 14))
         body = card.body
-        tk.Label(body, text="T H E   P H O N E", bg=ui.CARD, fg=ui.FAINT,
+        tk.Label(body, text="Y O U R   D E V I C E S", bg=ui.CARD, fg=ui.FAINT,
                  font=(ui.MEDIUM, 8)).place(x=0, y=0)
-        url = (self.status or {}).get("phone", "")
-        self.parts["phone_url"] = tk.Label(
-            body, text=url or "DeskIT is not running, or the switch below "
-                              "is off",
-            bg=ui.CARD, fg=ui.FG if url else ui.DIM,
-            font=(ui.UI, 12 if url else 10))
-        self.parts["phone_url"].place(x=0, y=24)
-        tk.Label(body, bg=ui.CARD, fg=ui.FAINT, font=(ui.UI, 8),
-                 wraplength=CW - 200, justify="left",
-                 text="Put the DeskIT keyboard on your phone, give it this "
-                      "address once, and the phone dictates into this "
-                      "computer over your own private network. It is also "
-                      "how a message from another program reaches this "
-                      "desk."
-                 ).place(x=0, y=54)
-        ui.Button(body, "Copy link", self._copy_phone, h=32, quiet=True,
-                  w=widgets.button_width("Copy link", icon=True),
-                  icon=ui.ICON["link"]).place(x=CW - 36, y=20, anchor="ne")
+        for i, row in enumerate(rows):
+            y = 24 + i * 46
+            tk.Label(body, bg=ui.CARD, fg=ui.FG, font=(ui.UI, 10),
+                     text=f"Forget {row['name']}?" if row["asking"] else row["name"]
+                     ).place(x=0, y=y)
+            tk.Label(body, bg=ui.CARD, fg=ui.FAINT, font=(ui.UI, 8),
+                     text=desk_settings.FORGET_ASK if row["asking"] else row["meta"]
+                     ).place(x=0, y=y + 20)
+            if row["asking"]:
+                ui.Button(body, "Keep", self._phone_keep, h=32, quiet=True,
+                          w=widgets.button_width("Keep")).place(x=CW - 36, y=y, anchor="ne")
+                ui.Button(body, "Forget", lambda i=row["id"]: self._phone_forget(i), h=32,
+                          w=widgets.button_width("Forget")).place(x=CW - 120, y=y, anchor="ne")
+            elif row["forget"]:
+                ui.Button(body, "Forget", lambda i=row["id"]: self._phone_ask(i), h=32,
+                          quiet=True, w=widgets.button_width("Forget")
+                          ).place(x=CW - 36, y=y, anchor="ne")
+        if error:
+            tk.Label(body, bg=ui.CARD, fg=ui.FAINT, font=(ui.UI, 8), justify="left",
+                     wraplength=CW - 60, text=error).place(x=0, y=24 + 46 * len(rows))
         scroller.bind_wheel(card)
+
+    def _phone_ask(self, ident: str) -> None:
+        self._phone_asking = ident
+        self._fill_settings()
+
+    def _phone_keep(self) -> None:
+        self._phone_asking = ""
+        self._fill_settings()
+
+    def _phone_forget(self, ident: str) -> None:
+        self._phone_asking = ""
+        self._ask("phone", then=lambda r: self._announce(r, "forgetting"), do="forget", id=ident)
+        self._fill_settings()
+
+    def _backup_block(self, scroller) -> None:
+        """The phone's cloud backup, read from its row (desk_settings.backup_card,
+        the web desk's words): read-only, with Add a key when there is none."""
+        import desk_settings
+
+        said = desk_settings.backup_card(self.status)
+        if said is None:
+            return
+        buttons = said.get("buttons") or []
+        card = ui.Card(scroller.inner, CW, 96 + (44 if buttons else 0), bg=ui.BG, pad=18)
+        card.pack(anchor="w", pady=(0, 14))
+        body = card.body
+        tk.Label(body, bg=ui.CARD, fg=ui.FG, font=(ui.UI, 10), wraplength=CW - 80,
+                 justify="left", text=said["line"]).place(x=0, y=0)
+        tk.Label(body, bg=ui.CARD, fg=ui.FAINT, font=(ui.UI, 8), wraplength=CW - 80,
+                 justify="left", text=said.get("small") or "").place(x=0, y=26)
+        if buttons:
+            ui.Button(body, "Add a key", lambda: self._settings_go(settings_mod.PRIVACY), h=32,
+                      w=widgets.button_width("Add a key")).place(x=0, y=84)
+        scroller.bind_wheel(card)
+
+    def _keyboard_block(self, scroller) -> None:
+        """The QR of the keyboard's download, or, on an anonymous account,
+        Sign in with Google first (desk_settings.keyboard_card)."""
+        import desk_settings
+        import phone as phone_mod
+
+        said = desk_settings.keyboard_card(self.status)
+        card = ui.Card(scroller.inner, CW, 150, bg=ui.BG, pad=18)
+        card.pack(anchor="w", pady=(0, 14))
+        body = card.body
+        x = 0
+        if said["kind"] == "keyboard" and said["n"]:
+            photo = self._qr_photo(body, phone_mod.qr_rows(phone_mod.download_url()))
+            if photo is not None:
+                self.parts["phone_qr"] = photo
+                tk.Label(body, image=photo, bg=ui.CARD, bd=0).place(x=0, y=0)
+                x = photo.width() + 20
+        tk.Label(body, bg=ui.CARD, fg=ui.FG, font=(ui.UI, 10), wraplength=CW - 80 - x,
+                 justify="left", text=said["line"]).place(x=x, y=4)
+        tk.Label(body, bg=ui.CARD, fg=ui.FAINT, font=(ui.UI, 8), wraplength=CW - 80 - x,
+                 justify="left", text=said.get("said") or said.get("small") or ""
+                 ).place(x=x, y=30)
+        if said["kind"] == "line":
+            ui.Button(body, "Sign in with Google", lambda: self._account_do("google", "opening the browser"), h=32,
+                      w=widgets.button_width("Sign in with Google")).place(x=0, y=74)
+        scroller.bind_wheel(card)
+
+    @staticmethod
+    def _qr_photo(master, rows):
+        """A QR as a picture on this window's own interpreter (master=, the
+        PhotoImage trap in AGENTS.md)."""
+        if not rows:
+            return None
+        from PIL import Image, ImageTk
+
+        n = len(rows)
+        margin = 3
+        img = Image.new("L", (n + 2 * margin, n + 2 * margin), 255)
+        for y, row in enumerate(rows):
+            for x, dark in enumerate(row):
+                if dark:
+                    img.putpixel((x + margin, y + margin), 0)
+        side = img.width * 3
+        return ImageTk.PhotoImage(img.resize((side, side), Image.NEAREST), master=master)
+
+    def _trouble_block(self, scroller) -> None:
+        """The phone can't connect? (desk_settings.trouble_card)."""
+        import desk_settings
+
+        said = desk_settings.trouble_card(self.status)
+        if said is None:
+            return
+        card = ui.Card(scroller.inner, CW, 104 + 22 * len(said["details"]), bg=ui.BG, pad=18)
+        card.pack(anchor="w", pady=(0, 14))
+        body = card.body
+        tk.Label(body, bg=ui.CARD, fg=ui.FG, font=(ui.UI, 10), text=said["line"]).place(x=0, y=0)
+        tk.Label(body, bg=ui.CARD, fg=ui.FAINT, font=(ui.UI, 8), wraplength=CW - 240,
+                 justify="left", text=said["said"]).place(x=0, y=24)
+        if said["button"]:
+            ui.Button(body, said["button"], self._phone_firewall, h=32, quiet=True,
+                      w=widgets.button_width(said["button"])).place(x=CW - 36, y=0, anchor="ne")
+        lines = "\n".join(f"{d['k']}:  {d['v']}" for d in said["details"])
+        more = tk.Label(body, bg=ui.CARD, fg=ui.FAINT, font=(ui.UI, 8), justify="left",
+                        wraplength=CW - 80, text=lines)
+
+        def flip() -> None:
+            if more.winfo_ismapped():
+                more.place_forget()
+            else:
+                more.place(x=0, y=76)
+        ui.Button(body, "Details", flip, h=26, quiet=True,
+                  w=widgets.button_width("Details")).place(x=0, y=46)
+        scroller.bind_wheel(card)
+
+    def _phone_firewall(self) -> None:
+        """Waits for the person's answer to Windows, so on a thread of its
+        own, and the sentence comes back to this one."""
+        import desk_settings
+
+        status = self.status
+
+        def work() -> None:
+            said = desk_settings.let_it_through(status)
+            self._events.put(lambda: self._note(said))
+        threading.Thread(target=work, daemon=True, name="phone-firewall").start()
 
     # --------------------------------------------------- your cloud keys
 
     KEY_PROVIDERS = (("groq", "Groq", "https://console.groq.com",
                       "recommended first: one key unlocks the repair pass, punctuation, "
-                      "lookup, translation and, without an NVIDIA card, cloud transcription"),
+                      "lookup and translation"),
                      ("gemini", "Gemini", "https://aistudio.google.com",
-                      "for translation and ask-the-screen"))
+                      "for translation when Groq cannot answer, and ask-the-screen"))
 
     def _keys_block(self, scroller) -> None:
         """YOUR CLOUD KEYS on Settings > Privacy (chapter 9 screen 3, D10-
@@ -7578,6 +7739,12 @@ class Dashboard:
             self.parts["key_rows"][name] = row
             self.parts["key_fields"][name] = row.field
             self.parts["key_lines"][name] = row.note
+            # Only where it is true: a key read from the environment or
+            # .env is not in Credential Manager, and its row already says
+            # where it is (desk_settings_keys._storage, the 2026-11-09 audit)
+            there, source = keyrow.stored(name)
+            if there and not source.startswith("Windows Credential Manager"):
+                continue
             sentence, _lines = ui.clamp(secretstore.storage_sentence(name),
                                         ui.UI, 8, CW - 40, 3)
             tk.Label(body, text=sentence, bg=ui.CARD, fg=ui.FAINT, font=(ui.UI, 8),
@@ -7792,7 +7959,7 @@ class Dashboard:
         return dict(((self.status.get("account") or {}).get("lock") or {}))
 
     def _lock_asks(self) -> bool:
-        """Does the pile carry a lock row that asks — another PC waiting
+        """Does the pile carry a lock row that asks — another device waiting
         to join, or the lock changed somewhere else? Those are the two
         questions the app also knocks for (source "account")."""
         lock = self._lock_info()
@@ -7843,58 +8010,77 @@ class Dashboard:
 
         rows: list[dict] = []
         now = time.time()
-        for kind in self._consent_stale():
-            words = cc.TEXTS.get(kind) or {}
-            blocks = dict(words.get("blocks") or ())
-            what = str(blocks.get(cc.WHAT, "")).rstrip(".")
-            # The receiver alone ("Groq and/or Google"), not the list of
-            # features after the dash: a note is one line.
-            whom = str(blocks.get(cc.WHOM, "")).split(" — ")[0].rstrip(".")
-            off = str(blocks.get(cc.OFF, "")).rstrip(".")
-            changed = str(words.get("changed") or "")
+        for asked in cc.asked_again(self._consent_stale()):
+            kinds = tuple(asked["kinds"])
             rows.append({
                 "at": now + 3, "kind": "consent", "mark": "globe",
                 "mark_colour": ui.AMBER,
-                "eyebrow": f"{words.get('title', kind)}   ·   the words changed",
+                "eyebrow": f"{asked['title']}   ·   the words changed",
                 "eyebrow_right": False,
-                "text": f"Say yes again? {changed}" if changed
-                        else f"Say yes again? What leaves: {what}.",
-                "note": f"To {whom}, on your own key. Off again: {off}.",
+                "text": asked["text"],
+                "note": asked["note"],
                 "buttons": [("Turn on", "gold",
-                             lambda k=kind: self._consent_do(k, True)),
+                             lambda k=kinds: self._consent_do(k, True)),
                             ("Not now", "quiet",
-                             lambda k=kind: self._consent_do(k, False))],
+                             lambda k=kinds: self._consent_do(k, False))],
             })
         return rows
 
-    def _consent_do(self, kind: str, yes: bool) -> None:
-        """Turn on writes the row (privacy.grant: the consent file and
+    def _consent_do(self, kinds, yes: bool) -> None:
+        """Turn on writes the rows (privacy.grant: the consent file and
         the settings mirror — the running app sees the file's mtime on
         its next gate check, no pipe message needed); Not now keeps the
-        row off this desk until it opens again."""
+        row off this desk until it opens again. One Home row may answer
+        for more than one gate (consent_card.ASK_TOGETHER)."""
         import privacy
 
+        kinds = (kinds,) if isinstance(kinds, str) else tuple(kinds)
         if yes:
             try:
-                privacy.grant(kind)
+                for kind in kinds:
+                    privacy.grant(kind)
             except Exception as e:        # noqa: BLE001
                 logging.getLogger("app").warning(
-                    "could not record the consent for %s: %s", kind, e)
+                    "could not record the consent for %s: %s", kinds, e)
                 return
         else:
             later = getattr(self, "_consent_later", None)
             if later is None:
                 later = self._consent_later = set()
-            later.add(kind)
+            later.update(kinds)
         self._redraw_pile()
+
+    def _waiting_phone(self) -> list[dict]:
+        """A further PC of the account: "Your phone can use this PC too", and
+        the door binds on Allow, so Windows' dialog follows a press. A row
+        on Home and not a card, the owner's rule for every question."""
+        info = (self.status or {}).get("phone")
+        if not isinstance(info, dict) or not info.get("ask"):
+            return []
+        name = (info.get("phones") or [{}])[0].get("name") or "Your phone"
+
+        def press(verb: str) -> None:
+            self._busy_until = time.monotonic() + 2
+            self._ask("phone", then=lambda r: self._announce(r, ""), do=verb)
+
+        return [{"at": time.time() + 1, "kind": "phone", "mark": "keys", "mark_colour": ui.AMBER,
+                 "eyebrow": name, "eyebrow_right": False,
+                 "text": "Your phone can use this PC too",
+                 "note": "It joined your account on your other PC. Allow it, and at home it "
+                         "dictates straight to this PC. Windows will ask you once.",
+                 "buttons": [("Allow", "gold", lambda: press("allow")),
+                             ("Not now", "quiet", lambda: press("notnow"))]}]
 
     def _waiting_lock(self) -> list[dict]:
         """The lock on the pile (the owner, 2026-09-21, meeting the
         approve card beside the dot: "not outside DeskIT — inside, on
-        Home"): another PC asking to join, with its code and Approve /
-        Not now; this PC waiting for its other PC, with the code it
-        shows; a fresh recovery key, until Done; and — while the account
-        has none — the one thing worth doing before a PC is lost."""
+        Home"): another device asking to join, with its code and Approve /
+        Not now; this PC waiting for another device of the account, with
+        the code it shows and Same code, the joining side's own press; a
+        fresh recovery key, until Done; and — while
+        the account has none, and once a sync is on or the account has a
+        phone (a lock held with both syncs off asks nothing: ``quiet``) —
+        the one thing worth doing before a PC is lost."""
         lock = self._lock_info()
         if not lock or not (self.status.get("account") or {}).get("signed_in"):
             return []
@@ -7905,13 +8091,13 @@ class Dashboard:
                 "at": now + 2, "kind": "lock", "mark": "keys", "mark_colour": ui.AMBER,
                 "eyebrow": "Your recovery key", "eyebrow_right": False,
                 "text": f"{self._lock_fresh}  —  keep it somewhere safe, it is shown once",
-                "note": "With it, a PC with no other PC of yours at hand can open your "
+                "note": "With it, a PC with no other device of yours at hand can open your "
                         "account. Making a new one replaces it.",
                 "buttons": [("Copy", "gold", self._lock_copy), ("Done", "quiet", self._lock_done)],
             })
         rows += self._lock_changed_rows(lock, now)
         for ask in lock.get("pending") or []:
-            name = ask.get("name") or "Another PC"
+            name = ask.get("name") or "Another device"
             if ask.get("twins"):
                 # two open requests from one PC: one of them is somebody
                 # else's copy (the audit's A74) — nothing to approve
@@ -7919,7 +8105,7 @@ class Dashboard:
                     "at": now + 1, "kind": "lock", "mark": "keys", "mark_colour": ui.RED,
                     "eyebrow": "Your account", "eyebrow_right": False,
                     "text": f"Two requests say they are {name} — neither can be approved",
-                    "note": f"One of them is not your PC. On {name}, sign out and sign in again to "
+                    "note": f"One of them is not yours. On {name}, sign out and sign in again to "
                             "ask afresh. Nobody of yours asking right now? Settings > Account > "
                             "Sign out of every PC — it ends every session of your account, "
                             "anyone else's too.",
@@ -7932,35 +8118,46 @@ class Dashboard:
                 "eyebrow": "Your account", "eyebrow_right": False,
                 "text": f"{name} asks to join your account — its screen must show "
                         f"{ask.get('code') or '?'}",
-                "note": "Approve only if the code is exactly that. It then gets your account's "
-                        "key: your cloud keys and what you said open there too, and the key "
-                        "crosses sealed — the server cannot read it.",
+                # two lines on Home: the rule first, what it hands over after
+                "note": f"{JOIN_ONLY_IF} It then opens what you said and your cloud keys.",
                 "buttons": [("Approve", "gold",
                              lambda i=ask.get("id"): self._lock_do("approve", "approving", kind=i)),
                             ("Not now", "quiet",
                              lambda i=ask.get("id"): self._lock_do("decline", "declined", kind=i))],
             })
         if lock.get("state") == "waiting":
+            code = lock.get("code") or "…"
+            same = bool(lock.get("same"))
+            buttons = [("Type the recovery key", "quiet", self._lock_go_type)]
+            if not same:
+                buttons.insert(0, ("Same code", "gold",
+                                   lambda c=lock.get("code"): self._lock_do("same_code", "noted", kind=c)))
             rows.append({
                 "at": now, "kind": "lock", "mark": "keys", "mark_colour": ui.AMBER,
                 "eyebrow": "Your account", "eyebrow_right": False,
-                "text": f"Waiting for your other PC to approve this one — Home there "
-                        f"must show {lock.get('code') or '…'}",
-                "note": "Open the desk on your other PC and press Approve. Until then this PC "
-                        "has your words and settings; what you said and your cloud keys stay "
-                        "locked. No other PC at hand? Type the recovery key DeskIT made for you.",
-                "buttons": [("Type the recovery key", "quiet", self._lock_go_type)],
+                "text": (f"You pressed Same code for {code} — waiting for your other device to "
+                         "approve this PC" if same else
+                         f"Waiting for another device of yours to approve this PC — its "
+                         f"screen must show {code}"),
+                "note": ("Now press Approve there: the desk on your other PC, or DeskIT on your "
+                         "phone. Until then what you said and your cloud keys stay locked."
+                         if same else
+                         "Open the desk on your other PC, or open DeskIT on your phone. If it "
+                         "shows this code, press Approve there and Same code here, in either "
+                         "order."),
+                "buttons": buttons,
             })
         elif lock.get("state") == "have" and lock.get("recovery") is False \
-                and getattr(self, "_lock_mode", "") != "shown":
+                and getattr(self, "_lock_mode", "") != "shown" and not lock.get("quiet"):
             rows.append({
                 "at": 0.0, "kind": "lock", "mark": "keys", "mark_colour": ui.ACCENT,
                 "eyebrow": "Your account", "eyebrow_right": False,
                 "text": "Make a recovery key — so a new PC of yours can open your account "
                         "when this one is gone",
                 "note": "DeskIT makes it (24 characters) and shows it once; you keep it. What "
-                        "you said and your cloud keys are locked with a key only your PCs "
-                        "hold — without another PC or the recovery key, a new PC cannot open them.",
+                        "you said and your cloud keys are locked with a key only your devices "
+                        "hold — without another device or the recovery key, a new PC cannot "
+                        "open them.",
                 "buttons": [("Make a recovery key", "gold", self._lock_new_recovery)],
             })
         return rows
@@ -7986,8 +8183,8 @@ class Dashboard:
                 "text": "The lock of your account changed — not on this PC. Was it you?",
                 "note": "Until you answer, what you said and your cloud keys stop syncing, both "
                         "ways; this PC keeps its key. It was you: this PC asks to join the new "
-                        "lock — approve it from your other PC or type the recovery key. It "
-                        "wasn't: nothing here changes.",
+                        "lock — approve it from another device of yours or type the recovery "
+                        "key. It wasn't: nothing here changes.",
                 "buttons": [("It wasn't me", "gold",
                              lambda: self._lock_do("lock_answer", "kept", kind="no")),
                             ("It was me", "quiet",
@@ -8043,7 +8240,7 @@ class Dashboard:
     def _lock_banner(self, lock: dict) -> None:
         """One line at the top of every screen while the lock needs the
         person (the owner, 2026-09-21: "something on every screen, up
-        top"): another PC asking, with Approve / Not now; this PC waiting,
+        top"): another device asking, with Approve / Not now; this PC waiting,
         with its code. On the pane, above the sheet, like the toast —
         gone the moment nothing waits."""
         # kept on self, not in parts: _show() replaces the parts dict on
@@ -8060,22 +8257,22 @@ class Dashboard:
             key = ("changed", (lock.get("changed") or {}).get("server"))
         elif pending and pending[0].get("twins"):
             ask = pending[0]
-            text = (f"Two requests say they are {ask.get('name') or 'another PC'} — "
+            text = (f"Two requests say they are {ask.get('name') or 'another device'} — "
                     f"neither can be approved. See Home.")
             buttons = [("Home", lambda: self._show("Home"))]
             key = ("twins", ask.get("id"))
         elif pending:
             ask = pending[0]
-            text = (f"{ask.get('name') or 'Another PC'} asks to join your account — "
-                    f"its screen must show  {ask.get('code') or '?'}")
+            text = (f"{ask.get('name') or 'Another device'} asks to join your account — only if "
+                    f"you are adding it right now: its screen shows  {ask.get('code') or '?'}")
             buttons = [("Approve", lambda i=ask.get("id"): self._lock_do("approve", "approving", kind=i)),
                        ("Not now", lambda i=ask.get("id"): self._lock_do("decline", "declined", kind=i))]
             key = ("pending", ask.get("id"), ask.get("code"))
         elif waiting:
-            text = (f"Waiting for your other PC to approve this one — Home there must "
-                    f"show  {lock.get('code') or '…'}")
-            buttons = []
-            key = ("waiting", lock.get("code"))
+            text = (f"Waiting for another device of yours to approve this PC — its screen "
+                    f"must show  {lock.get('code') or '…'}")
+            buttons = [] if lock.get("same") else [("Home", lambda: self._show("Home"))]
+            key = ("waiting", lock.get("code"), bool(lock.get("same")))
         else:
             text, buttons, key = "", [], None
         if key == getattr(self, "_lock_banner_key", None):
@@ -8107,7 +8304,7 @@ class Dashboard:
 
     def _lock_block(self, scroller) -> None:
         """THE LOCK under the account card: one key per account, held by
-        its own PCs, never by the server (vault.py, sb.py's lock). The
+        its own devices, never by the server (vault.py, sb.py's lock). The
         card says where this PC stands — it holds the key; it waits for
         another PC to approve it and shows the code that PC must see;
         another PC asks to join and this one can approve it — and
@@ -8185,7 +8382,7 @@ class Dashboard:
         elif self._lock_mode == "shown":
             said = "Your recovery key. Keep it somewhere safe — it is shown once."
             said_code = self._lock_fresh
-            said_sub = ("With it, a PC with no other PC of yours at hand can open your "
+            said_sub = ("With it, a PC with no other device of yours at hand can open your "
                         "account. Making a new one replaces it.")
             colour = ui.AMBER
             buttons = [("Copy", self._lock_copy), ("Done", self._lock_done)]
@@ -8209,33 +8406,39 @@ class Dashboard:
                 said_sub += f"  ·  on the server: lock {ch['server']}, here: lock {ch.get('mine') or '—'}"
         elif lock.get("pending") and lock["pending"][0].get("twins"):
             ask = lock["pending"][0]
-            said = (f"Two requests say they are {ask.get('name') or 'another PC'} — "
+            said = (f"Two requests say they are {ask.get('name') or 'another device'} — "
                     "neither can be approved.")
-            said_sub = (f"One of them is not your PC. On {ask.get('name') or 'that PC'}, sign out "
-                        "and sign in again to ask afresh.")
+            said_sub = (f"One of them is not yours. On {ask.get('name') or 'that device'}, sign "
+                        "out and sign in again to ask afresh.")
             colour = ui.RED
             buttons = [("Not now", lambda i=ask.get("id"): self._lock_do("decline", "declined", kind=i))]
         elif lock.get("pending"):
             ask = lock["pending"][0]
-            said = f"{ask.get('name') or 'Another PC'} signed in to your account and asks to join."
+            said = f"{ask.get('name') or 'Another device'} signed in to your account and asks to join."
             said_code = str(ask.get("code") or "")
-            said_sub = ("Its screen shows a code — approve only if it is exactly this one. "
+            said_sub = (f"{JOIN_ONLY_IF} "
                         "It then gets your account's key: your cloud keys and what you "
                         "said open there too.")
             buttons = [("Approve", lambda i=ask.get("id"): self._lock_do("approve", "approving", kind=i)),
                        ("Not now", lambda i=ask.get("id"): self._lock_do("decline", "declined", kind=i))]
         elif lock.get("state") == "waiting":
-            said = "Waiting for your other PC to approve this one."
+            said = "Waiting for another device of yours to approve this PC."
             said_code = str(lock.get("code") or "")
             typing = self._lock_mode == "typing"
             if typing:
                 said_sub = "Your recovery key — 24 letters and digits in six groups:"
                 buttons = [("Open", self._lock_recover), ("Cancel", self._lock_done)]
             else:
-                said_sub = ("Open the desk on your other PC: Home there shows this code — press "
-                            "Approve. Until then this PC has your words and settings; "
-                            "what you said and your cloud keys stay locked.")
+                said_sub = ("Open the desk on your other PC, or DeskIT on your phone. If it "
+                            "shows this code, press Approve there and Same code here. Until "
+                            "then this PC has your settings; your learned words, what you said "
+                            "and your cloud keys stay locked.")
                 buttons = [("Type the recovery key", self._lock_type)]
+                if lock.get("same"):
+                    said = "You pressed Same code — waiting for your other device to approve this PC."
+                else:
+                    buttons.insert(0, ("Same code", lambda c=lock.get("code"):
+                                       self._lock_do("same_code", "noted", kind=c)))
             if lock.get("error"):
                 said_sub = f"{lock['error']}  ·  {said_sub}"
         elif lock.get("state") == "have":
@@ -9029,21 +9232,31 @@ class Dashboard:
         everyone on the same version; we are not at the stage of letting
         people choose". The one release that cannot be installed
         straight (11.10, too old) keeps its notes link: that is the door
-        to the intermediate version, not a choice."""
+        to the intermediate version, not a choice. Open the website joins
+        them whenever the last look did not complete (updates.look_failed,
+        2026-12-02: GitHub's new certificate failed every look on a PC
+        without its root, and the card said nothing)."""
         s = updates.status()
         rows = [("Check now", self._update_check)]
+        site = ("Open the website", lambda: self._open_url(updates.WEBSITE))
         rel = s["available"]
         if rel is None or s["mode"] in ("store", "off", "offline"):
+            if updates.look_failed(s):
+                rows.append(site)
+            return rows
+        if not getattr(rel, "checked", False) and not s["winget_command"]:
+            rows.append(site)
             return rows
         if self._too_old_for(rel):
             rows.append(("Release notes", lambda r=rel: self._open_url(r.notes_url)))
-            return rows
-        if s["winget_command"]:
+        elif s["winget_command"]:
             rows.append(("Copy the winget command",
                          lambda c=s["winget_command"]: self._copy_text(c)))
         elif not paths.DEVELOPER:
             rows.append(("Download and install",
                          lambda r=rel: self._update_install(r)))
+        if updates.look_failed(s):
+            rows.append(site)
         return rows
 
     @staticmethod
@@ -9086,7 +9299,10 @@ class Dashboard:
             except Exception as e:                       # noqa: BLE001
                 self._events.put(lambda: self._updates_say(f"the check failed ({e})"))
                 return
-            self._events.put(lambda: self._updates_say(updates.status_line()))
+            # a look that did not complete says so, even with a release
+            # from an earlier look still on the card
+            said = updates.failed_line() or updates.status_line()
+            self._events.put(lambda: self._updates_say(said))
             # The buttons are drawn with the card, not with the line: a
             # check that changed the answer either way — a version turned
             # up, or the one on the card is gone (the owner's Check now
@@ -9115,7 +9331,9 @@ class Dashboard:
                     "Installing… DeskIT will close and reopen"))
                 updates.install(path, release, quit_app=singleton.request_quit)
             except Exception as e:                       # noqa: BLE001
-                self._events.put(lambda: self._updates_say(str(e)))
+                # updates logged it once with the reason
+                said = f"The update did not finish: {updates.install_why(e)}"
+                self._events.put(lambda: self._updates_say(said))
                 return
             self._events.put(lambda: self.root.after(1500, self.root.destroy))
         threading.Thread(target=work, daemon=True, name="update-install").start()
@@ -9428,6 +9646,11 @@ class Dashboard:
             self._start()
             return
         model = self.status.get("model") or "on"
+        if self.status.get("paused"):
+            self._busy_until = time.monotonic() + 1
+            self._ask("toggle", then=lambda r: self._announce(
+                r, "paused" if (r or {}).get("paused") else "listening again"))
+            return
         if model in ("loading", "unloading"):
             self._note("the model is on its way — a moment")
             return
@@ -9462,16 +9685,6 @@ class Dashboard:
         # Nothing in the log to copy: ask the app for whatever it is
         # holding, which is the only copy that exists if the write failed.
         self._ask("copy_last", then=lambda r: self._announce(r, "copied"))
-
-    def _copy_phone(self) -> None:
-        url = (self.status or {}).get("phone", "")
-        if not url:
-            self._note("no phone link — [server] enabled = false, or it is "
-                       "not running")
-            return
-        self.root.clipboard_clear()
-        self.root.clipboard_append(url)
-        self._note("phone link copied to the clipboard")
 
     # ------------------------------------------------------ rebinding keys
 
@@ -9831,8 +10044,8 @@ class Dashboard:
                       "Windows'. The server is DeskIT's own (Supabase, Frankfurt). "
                       "Only your voice never leaves this PC: your learned words and "
                       "settings are kept in your account, and so are what you said "
-                      "and your cloud keys, locked with a key only your own PCs hold. "
-                      "Settings > Privacy > Withdraw turns this off.")
+                      "and your cloud keys, locked with a key only your own devices hold. "
+                      "Settings > Account > Withdraw turns this off.")
 
     def _locked_now(self, reply: dict | None) -> bool:
         """Is there an account on this PC? The app's word when it
@@ -9964,7 +10177,7 @@ class Dashboard:
         as they are, without "Not signed in:" in front."""
         try:
             import sb
-            return (sb.GONE_ELSEWHERE, sb.GONE_WORDS)
+            return (sb.GONE_ELSEWHERE, sb.GONE_WORDS, sb.SESSION_WENT)
         except Exception:                                    # noqa: BLE001
             return ()
 

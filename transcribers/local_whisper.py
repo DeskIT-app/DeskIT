@@ -12,8 +12,8 @@ Notes that cost real time to discover, keep them:
 - The ivrit-ai fine-tune DEGRADED Whisper's language detection. language
   must always be pinned to "he"; never let it auto-detect. The model is
   Hebrew-only — English dictation would need a different model.
-- Whisper only transcribes. Gemini also cleans up (fillers, self-
-  corrections, digits) via its system prompt, so local output is rawer.
+- Whisper only transcribes. The Gemini engine (gone since 2026-11-27)
+  also cleaned up fillers, self-corrections and digits; local is rawer.
   `condition_on_previous_text=False` at least stops it looping on
   repetitions, which Whisper is prone to on hesitant speech.
 - It also HALLUCINATES A TAIL: the decoder runs past the end of real
@@ -25,6 +25,12 @@ Notes that cost real time to discover, keep them:
   decoder guards, and a tail-only filter for that boilerplate. Silence
   alone does NOT trigger it — that was tested and ruled out; VAD strips
   silence and clicks and the output is empty.
+- ...and speech FOLLOWED by quiet does: the decoder closes it the way a
+  subtitle file closes, "תודה רבה." (2026-11-29, a fresh install). Those
+  words come squeezed into a few ms over the quiet, or onto the fading end
+  of the last real word (2026-12-03, two in one evening), and
+  invented_ending leaves them out of the text on that evidence, never on
+  the words.
 - The first construction used to download ~1.6 GB into the Hugging Face
   cache, so the app builds this lazily, only when it is actually needed.
   Since 2026-09-17 that is true of the checkout only (D4): an installed
@@ -42,6 +48,7 @@ Notes that cost real time to discover, keep them:
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
 import re
@@ -104,6 +111,50 @@ def _register_cuda_dlls() -> None:
 
 
 DETECT_RATE = 16000        # what detect_language's mel front-end expects
+EARLY_SPEECH_S = 30.0      # what detect_language reads (early_language)
+EARLY_MARGIN_S = 3.0       # ...and the audio after it VAD needs to agree
+
+# THE ENGLISH ROUTE'S SECOND LOOK (2026-12-05). The detector is the general
+# model's detect_language, and over a short Hebrew question it can be sure
+# of English: a two-word Hebrew question (2.8 s, the installed 1.0.10) scored en
+# 0.835 against the 0.80 bar, went to the general model in English, and
+# that model, with nothing English to write, copied a learned term out of
+# the hotword prompt: "1.0.8" was pasted, at word probabilities 0.00, 0.03,
+# 0.17. Replayed on the live models: without the hotwords the English route
+# wrote "moment of" (0.13, 0.56), with every term but that one, Hebrew-letter junk
+# after a loop (0.27, 0.29); the Hebrew model wrote the question right at 0.99 and
+# 1.00, with and without them. A second one in the same week: a 2.0 s
+# Hebrew word at en 0.82, which he corrected by hand.
+#
+# What tells a misroute from English is the decode itself: the general
+# model writing real English is sure of its words, and over Hebrew it is
+# not. So an English route the DETECTOR chose (never the English key)
+# whose words average under EN_DOUBT_P is decoded by the Hebrew model too,
+# and the Hebrew words are kept when they average more than EN_SURER above
+# the English ones (_second_look). Measured 2026-12-05 over 2,305
+# recordings with the live models and no learned words: FLEURS English dev
+# (394), FLEURS Hebrew dev (328) and ivrit.ai's eval-whatsapp (54), and his
+# own (both copies' corpus\ and recent\, 1,529). 424 went the English
+# route; the real English among them (394 public, 25 his) averaged 0.65 or
+# more, every one, so none is ever looked at twice. Under 0.5 were three:
+# the two misroutes above (0.34 and 0.34 without the hotwords; Hebrew 0.98
+# and 0.99, so both go to Hebrew: the corrected one 3 errors -> 0), and a
+# 2.5 s mixed sentence (0.46 against Hebrew's 0.63, kept English). No public
+# Hebrew clip was routed English. A higher bar would have caught these two
+# as well — nothing else in the 2,305 scored 0.80-0.90, and his English
+# routed at 0.93 and up — but with 0.03 to spare, and a bar gives every
+# English recording under it to the Hebrew model unconditionally, where
+# this asks the decode.
+EN_DOUBT_P = 0.5
+EN_SURER = 0.2
+
+
+def sureness(words) -> float | None:
+    """The mean probability of a decode's words (word, start, end, p) that
+    carry a letter or a digit -> None when there are none. A mark the
+    decoder split off on its own ("?") says nothing about the words."""
+    ps = [float(w[3]) for w in words or () if re.search(r"\w", str(w[0]))]
+    return sum(ps) / len(ps) if ps else None
 
 
 def _decode_pcm(wav_bytes: bytes):
@@ -199,7 +250,9 @@ def _looped_seconds(words) -> float:
 
 
 # Whisper hallucinates confident text on silence; these are the stock
-# phrases it emits for an empty clip.
+# phrases it emits for an empty clip. Asked of the text with its marks
+# stripped from both ends, "…" (U+2026) among them: a "תודה…" is the same
+# stock phrase as a "תודה." (cleanup.ELLIPSIS, 2026-11-30).
 _HALLUCINATED_SILENCE = {
     "תודה", "תודה רבה", "תודה שצפיתם", "כתוביות", "בהצלחה",
     "thank you", "thanks for watching", "you",
@@ -373,6 +426,539 @@ def _at_real_length(encode):
 REAL_LENGTH_MODES = ("off", "cpu", "always")
 
 
+# --- the empty-pass crawl (2026-11-28) ---------------------------------------
+# faster-whisper's seek loop, with word timestamps on, moves the next pass to
+# the end of the last word unless a pass ends on a lone timestamp — and a pass
+# that decodes NOTHING (one timestamp token, no text) is not that case, so the
+# next pass starts 0.1 s on, and each pass is a whole 30 s encode. Measured
+# 2026-11-28 on the 127.4 s dictation of 2026-11-27 22:17, the one that waited
+# 6.7 s for its paste: its 19.3 s tail ended in 2.6 s of quiet with one breath
+# in it, and with the hotwords in the prompt every pass over that quiet came
+# back as one timestamp — 26 empty passes 0.1 s apart, 5.45 s for the tail,
+# where the same tail without hotwords was one pass, 0.54 s, and the same
+# words. A pass that reached the end of the clip and decoded no text has
+# already looked at everything left, so here it ends the loop the way a pass
+# ending on a lone timestamp always did. [local] stop_empty_passes.
+#
+# ONLY a lone timestamp UNDER faster-whisper's first-timestamp cap
+# (max_initial_timestamp, 1.0 s), and only where the library itself already
+# moved the seek to the clip's end: a lone <|1.00|> can mean "the speech
+# starts later than I may say", and a pass that the old loop would carry on
+# from is not one this may end. Checked 2026-11-28 the way that could lose
+# words: 60 clips cut from his recordings with 0.5/1.0/1.5/2.0 s of real
+# quiet, or tonight's breath, IN FRONT of speech — at a window start, a tail
+# start, inside one VAD chunk, at the clip start — identical with the stop
+# on and off, 60 of 60; every lone timestamp seen there and in tonight's
+# crawl was <|0.10|> on quiet after the last word, never the cap.
+
+_tally = threading.local()
+#: faster-whisper's max_initial_timestamp default, which we never change
+FIRST_TIMESTAMP_CAP_S = 1.0
+
+
+def _counting_generate(generate):
+    """WhisperModel.generate_with_fallback, which counts a pass of the
+    decode in progress (_decode's tally) and what it cost since the last
+    pass ended — every pass generates once, the ones the no-speech check
+    then skips included, so a skipped pass's seconds stay its own."""
+    def generate_counted(*args, **kw):
+        stats = getattr(_tally, "now", None)
+        result = generate(*args, **kw)
+        if stats is not None:
+            now = time.perf_counter()
+            stats["passes"] = stats.get("passes", 0) + 1
+            stats["pass_s"] = now - stats.get("mark", now)
+            stats["mark"] = now
+        return result
+    return generate_counted
+
+
+def _without_empty_crawl(split, on, precision: float = 0.02):
+    """WhisperModel._split_segments_by_timestamps, which counts the empty
+    passes of the decode in progress (_decode's tally) and, while `on()`,
+    ends the loop at one: a lone timestamp under FIRST_TIMESTAMP_CAP_S,
+    no text, the seek already at the clip's end. Anything it does not
+    recognise goes through untouched."""
+    def split_without_crawl(*args, **kw):
+        segments, seek, single = split(*args, **kw)
+        try:
+            tokens = kw["tokens"]
+            begin = kw["tokenizer"].timestamp_begin
+            if args or single or not tokens \
+                    or any(t < begin for t in tokens):
+                return segments, seek, single
+            stats = getattr(_tally, "now", None)
+            if stats is not None:
+                stats["empty"] = stats.get("empty", 0) + 1
+                stats["empty_s"] = stats.get("empty_s", 0.0) \
+                    + stats.get("pass_s", 0.0)
+            lone = len(tokens) == 1 and \
+                (tokens[0] - begin) * precision < FIRST_TIMESTAMP_CAP_S
+            at_end = kw["segment_size"] < FULL_FRAMES \
+                and seek >= kw["seek"] + kw["segment_size"]
+            if lone and at_end and on():
+                if stats is not None:
+                    stats["stopped"] = True
+                return segments, seek, True
+        except Exception:
+            pass
+        return segments, seek, single
+    return split_without_crawl
+
+
+def _decoder_tally() -> dict:
+    """What the last _decode on this thread did, for last_timing: passes
+    (how many times faster-whisper encoded and decoded), empty (passes
+    that found no text) and their seconds, whether the crawl was stopped,
+    and the loop retry's rungs and seconds. Numbers only. Read once: a
+    second read, or one after a call that decoded nothing, is {}."""
+    stats = dict(getattr(_tally, "last", None) or {})
+    _tally.last = None
+    stats.pop("mark", None)
+    stats.pop("pass_s", None)
+    for key in ("empty_s", "retry_s"):
+        if key in stats:
+            stats[key] = round(stats[key], 3)
+    return stats
+
+
+# --- the invented ending (2026-11-29) ----------------------------------------
+# Whisper's best-known invention: speech, then quiet, then the end of the clip,
+# and the decoder writes the closing line of a subtitle file. On 2026-11-29 at
+# 21:13 a fresh 1.0.8 install (the public model, no learned words) pasted
+# "... תודה רבה." under a 7.55 s latched dictation whose speech ended at 3.62 s
+# and was followed by 3.9 s of near-digital silence (10 ms peaks <= 0.0001).
+# The sidecar's own words say what happened: the two words were stamped at
+# 3.82-3.86 s (p 0.35) and 3.86-3.88 s (p 0.90), 40 and 20 ms long, over that
+# silence; raw == text, no repair, no vocabulary. Decoded again on the card
+# with the same settings they come back to the hundredth, as a segment of
+# their own at avg_logprob -0.92. Two decodes of the second reading did not
+# hear them.
+#
+# faster-whisper has a guard for exactly this (hallucination_silence_threshold)
+# and it could not fire: it drops a segment it scores as anomalous (its
+# word_anomaly_score: under 0.133 s or under p 0.15) only when there is
+# silence on BOTH sides of it, and an invented ending is glued to the last real
+# word (0.22 s here). At the end of a recording the silence before it is the
+# half that cannot be had, so this holds the ending to the other evidence the
+# decoder and the audio give. An ending comes in one of two shapes:
+#   1. every word of the trailing run was SQUEEZED by the aligner (shorter
+#      than SQUEEZED_S) — a real last word has the quiet after it to stretch
+#      into — and the run is anomalous by faster-whisper's own test (its
+#      scores add up to at least one a word, or three in all); or
+#   2. the decoder's LAST segment, after another, at most DOUBTED_WORDS words
+#      in DOUBTED_S, is one it DOUBTS: its avg_logprob is under the bar the
+#      guards hold a whole window to (DOUBTED_LOGPROB) — it only passed
+#      because it shared its window with real speech;
+# and, either way, both of these must hold too:
+#   - the audio under it is QUIET (quiet_bar: the median 10 ms peak under
+#     rolling.py's FLOOR, 0.003, whatever the clip's loud level) — a real
+#     word is said over sound, a soft one too;
+#   - something real stays before it: a dictation is never emptied by this.
+# NOT a word list (AGENTS.md: he does end sentences with "תודה" and "בבקשה"):
+# the same words said aloud are long, confident and loud, and stay. Hebrew
+# decodes only (what it was measured on); and a cut the whole-text checks
+# after it would then eat (a stock phrase for silence, the boilerplate) is
+# not made. The words it takes go to transcripts.log as a DROPPED line.
+#
+# Measured 2026-11-29. Over the 65 live decodes in both copies' recent\ (3,306
+# words, the GPU's own) it fires once, on that recording. The shortest real
+# LAST word there is 80 ms; but 361 of the 3,306 real words are stamped over
+# quiet by the median (a word's span takes in the pause beside it), so quiet
+# alone is never enough, and neither is faster-whisper's segment test alone:
+# in a re-decode one real last segment of his scored anomalous by it (a 20 ms
+# "היא" and a p 0.16 "last" among nine real words). On the card at the live
+# settings, 2,318 decodes — his recordings as they were and each followed by
+# those 3.9 s of silence, 114 public FLEURS and WhatsApp clips with the same
+# quiet, the public model with and without hotwords and prompt, and 15
+# trained models — it dropped 24 endings, 17 of them a polite closing, and
+# not one word the truth has (his live text, or the reference). The median
+# under every one was 0.003 or less (0.0029 at most); with the clip-relative
+# bar alone there were 27, the other 3 over 0.003-0.045, which is where a
+# soft said ending sits. Real short last segments had avg_logprob -0.28 at
+# worst; invented ones -0.53 to -0.99. The 12 polite closings it left were
+# over sound, at -0.53 to -0.69, or stretched over seconds with VAD off:
+# left in rather than risk a said one.
+# [local] drop_invented_ending; the sidecar's `words` keep them (the decoder's
+# own output is never filtered), only the text loses them.
+#
+# What it missed, 2026-12-02/03, three pastes on his installed copy (1.0.8
+# and 1.0.10, the public model), each never said and heard by none of the
+# second reading's three witnesses:
+#   - "... מהבור תודה רבה." (25.7 s, latched, a rolling tail decoded alone
+#     as a 4.55 s clip). The run was squeezed and anomalous — but it was
+#     stamped at 24.92-25.04 s, over the FADING END of "מהבור" (10 ms peaks
+#     0.044 -> 0.011; the sound is gone by 25.09 and the last 0.57 s is
+#     digital zero), so the quiet test called it said. The real word's own
+#     aligned end was 24.91-24.92 in every other decode of it.
+#   - "... שבת בערב נכון." (37.1 s, a 15.2 s tail): one word, 0.10 s at p
+#     0.46, the same way on the end of "בערב". Neither shape saw it: a lone
+#     0.10 s word scores 0.49 by faster-whisper's test, and the sidecar keeps
+#     no segment scores.
+#   - "... 1.0.10 1.5 מיליארד שקל נתניהו" (5.1 s, latched, after a loop
+#     retry; S4 of the 1.0.10 hunt): the run over the quiet was found and
+#     dropped, but it stops at the first word the aligner did not squeeze —
+#     ".5" got 0.24 s, over 0.0005 audio at p 0.22 — so "1.5" stayed.
+# Also, a word of exactly 0.10 s was squeezed or not by float noise
+# (25.04 - 24.94 < 0.1, 36.58 - 36.48 > 0.1): durations are on the 10 ms
+# grid now, and 0.10 is squeezed.
+# So, three additions, each needing what the shapes above need besides:
+#   - CRAMMED ONTO THE END OF THE SOUND passes for quiet: a squeezed run (or
+#     the lone word below) whose sound is gone within DECAY_S of its end,
+#     with at least AFTER_QUIET_S of the clip after it. A real squeezed word
+#     in running speech has speech after it; this asks for none. But a real
+#     LAST word can be squeezed onto the end of the sound too (40 of them
+#     below, 12 ending the sound), so here the run must also begin with a
+#     word the decoder doubts (under CRAMMED_P), and it is counted from that
+#     word on: a confident short word before it is not taken with it.
+#   - THE LONE CRAMMED WORD: the last word alone, at most SQUEEZED_S long
+#     and under LOW_P, over quiet or crammed onto the end of the sound.
+#   - THE WALK BACK: once an ending is found, the words before it that the
+#     decoder doubts (under LOW_P) AND that have no sound under them go
+#     with it (every 10 ms under the bar, not the median: _walk_back) — a
+#     lone mark only together with such a word, never a rolling tail's lead
+#     (that belongs to the window before), and never the last real word of
+#     the text's own. An ending that is all empty tokens (S4's last one is
+#     an empty word) is no invented word, and starts no walk.
+# Measured 2026-12-05 over every decode with its audio still on disk: the
+# 2026-11-29 card's stored GPU decodes (1,656 of the 2,318: 50 of his 64
+# recordings are still in the Dev's recent\, the 114 public clips), and the
+# 83 live sidecars of both copies with witnesses. Not one real word taken;
+# beside the three cases, one more ending dropped (a doubled "תודה רבה" of
+# night16's). Of 1,578 real LAST words there, none was under p 0.5; of
+# 35,308 real words before the last, 83 were 0.10 s or less AND under 0.5.
+# The review of that change found a real confident short last word ("... לא",
+# 0.06 s, p 0.95, the sound ending 0.05 s after it) dropped by the crammed
+# test on duration alone — which would reverse a sentence — hence CRAMMED_P;
+# its re-review three more: a real doubted short word before it (NO_TIME_S),
+# an empty token counted as evidence, and a real confident 0.10 s word at
+# the head of a run over the quiet (the 10 ms grid let it in; a head said
+# over sound that the decoder is sure of now leaves the run).
+
+#: Seconds after the end of a squeezed run the sound may still be fading
+#: (the first clip: 0.05 s over the bar after the run, then zero).
+DECAY_S = 0.15
+#: ...and the clip must go on at least this long after the run, so that
+#: "the sound ends there" is something the audio says.
+AFTER_QUIET_S = 0.2
+#: A word the decoder gives less than this is one it doubts. Real LAST
+#: words measured 2026-12-05: none under it in 1,578.
+LOW_P = 0.5
+#: A run crammed onto the end of the sound must begin with a word the
+#: decoder gives less than this. Real LAST words measured 2026-12-05 (1,573
+#: with the truth to say so): 1 under 0.6, 3 under 0.7; the 40 the aligner
+#: squeezed all 0.997 or more, 12 of them ending the sound. The first clip's
+#: "תודה" had 0.518.
+CRAMMED_P = 0.6
+#: ...but a word between LOW_P and CRAMMED_P heads such a run only when the
+#: aligner gave it no real time: at most this long. Of the 20 real squeezed
+#: words under p 0.6 measured 2026-12-05, none was; the first clip's "תודה"
+#: had 0.02 s. (The re-review's "... זה לא", a real 0.06 s "זה" at p 0.55
+#: before a real "לא", stays.)
+NO_TIME_S = 0.03
+
+#: A word the aligner gave less time than this was squeezed. faster-whisper's
+#: word_anomaly_score starts counting under 0.133 s and reaches half a point
+#: here.
+SQUEEZED_S = 0.1
+#: A last segment whose avg_logprob is under this is one the decoder doubts:
+#: hallucination_guards' log_prob_threshold, the bar a whole window is held
+#: to. Real short last segments measured -0.28 at worst, invented ones -0.53
+#: to -0.99 (2026-11-29, 2,318 decodes on the card).
+DOUBTED_LOGPROB = -0.7
+#: ...and it is short: at most this many words, in at most this long.
+DOUBTED_WORDS = 3
+DOUBTED_S = 1.0
+#: 10 ms, the chunk rolling.py measures quiet in.
+CHUNK_S = 0.01
+#: Tokens faster-whisper leaves out of its anomaly score (transcribe.py's
+#: `punctuation`): a lone mark is neither evidence for nor against.
+_PUNCTUATION = "\"'“¿([{-\"'.。,，!！?？:：”)]}、"
+
+
+def word_anomaly(start: float, end: float, probability: float) -> float:
+    """faster-whisper's word_anomaly_score, the score its own
+    hallucination_silence_threshold judges a segment by."""
+    duration = float(end) - float(start)
+    score = 0.0
+    if float(probability) < 0.15:
+        score += 1.0
+    if duration < 0.133:
+        score += (0.133 - duration) * 15
+    if duration > 2.0:
+        score += duration - 2.0
+    return score
+
+
+def chunk_peaks(audio) -> list[float]:
+    """The loudest sample of every 10 ms of a 16 kHz float32 clip."""
+    import numpy as np
+    samples = np.abs(np.asarray(audio, dtype=np.float32).reshape(-1))
+    size = int(16000 * CHUNK_S)
+    whole = len(samples) // size
+    peaks = samples[:whole * size].reshape(whole, size).max(axis=1).tolist() \
+        if whole else []
+    if len(samples) > whole * size:
+        peaks.append(float(samples[whole * size:].max()))
+    return peaks
+
+
+def _mark(word) -> bool:
+    """A lone punctuation token."""
+    text = str(word[0]).strip()
+    return bool(text) and all(ch in _PUNCTUATION for ch in text)
+
+
+def _length(word) -> float:
+    """How long the aligner gave a word, on the 10 ms grid its times are
+    on: 25.04 - 24.94 and 36.58 - 36.48 are both 0.10, which float
+    subtraction makes 0.0999... and 0.1000...1."""
+    return round(float(word[2]) - float(word[1]), 2)
+
+
+def _squeezed_run(words) -> int:
+    """Shape 1: the trailing run every word of which the aligner squeezed,
+    when faster-whisper's own test calls the run anomalous -> its length
+    (lone marks after it included), 0 when there is none."""
+    run = 0
+    counted: list[tuple] = []
+    for word in reversed(words):
+        if _mark(word):
+            run += 1                     # a lone mark goes with the run
+            continue
+        try:
+            start, end, p = float(word[1]), float(word[2]), float(word[3])
+            length = _length(word)
+        except (TypeError, ValueError, IndexError):
+            return 0
+        if length > SQUEEZED_S:
+            break
+        run += 1
+        counted.append((start, end, p))
+    if not counted:
+        return 0
+    return run if _anomalous(counted[::-1]) else 0
+
+
+def _anomalous(timed) -> bool:
+    """faster-whisper's own test of a run of (start, end, probability), in
+    order: its first 8 words score at least one a word, or three in all."""
+    ordered = timed[:8]                  # faster-whisper scores the first 8
+    score = sum(word_anomaly(*w) for w in ordered)
+    return bool(ordered) and (score >= 3 or score + 0.01 >= len(ordered))
+
+
+def _crammed_run(words) -> int:
+    """The squeezed run as the crammed test takes it (invented_ending): from
+    its first word the decoder doubts (under LOW_P, or under CRAMMED_P with
+    no real time, NO_TIME_S) to the end -> its
+    length, lone marks after it included, when faster-whisper's test calls
+    that part anomalous; 0 when there is none. A confident word before the
+    doubted one is left out of it, and an empty word is not doubt."""
+    run, taken, timed = 0, 0, []
+    for word in reversed(words):
+        if _mark(word) or not str(word[0]).strip():
+            run += 1                     # an empty word is no evidence
+            continue
+        try:
+            start, end, p = float(word[1]), float(word[2]), float(word[3])
+            length = _length(word)
+        except (TypeError, ValueError, IndexError):
+            return 0
+        if length > SQUEEZED_S:
+            break
+        run += 1
+        timed.append((start, end, p))
+        if p < LOW_P or (p < CRAMMED_P and length <= NO_TIME_S):
+            taken, part = run, len(timed)
+    if not taken:
+        return 0
+    return taken if _anomalous(timed[:part][::-1]) else 0
+
+
+def _lone_word(words) -> int:
+    """The last word alone (lone marks and empty words after it included),
+    squeezed and doubted — at most SQUEEZED_S long and under LOW_P -> its
+    count, 0 when it is not. faster-whisper's score calls such a word
+    normal (0.49 at 0.10 s); it is asked for more of the audio instead
+    (invented_ending)."""
+    run = 0
+    for word in reversed(words):
+        if _mark(word) or not str(word[0]).strip():
+            run += 1
+            continue
+        try:
+            if _length(word) <= SQUEEZED_S and float(word[3]) < LOW_P:
+                return run + 1
+        except (TypeError, ValueError, IndexError):
+            pass
+        return 0
+    return 0
+
+
+def _ends_the_sound(peaks, stop: float, bar: float) -> bool:
+    """Whether the sound is gone within DECAY_S of `stop` (seconds) and the
+    clip goes on, quiet, for at least AFTER_QUIET_S after that: a run over
+    the last of the sound, with no speech after it."""
+    after = peaks[max(0, int(math.ceil(stop / CHUNK_S - 1e-6))):]
+    fading = int(round(DECAY_S / CHUNK_S))
+    if len(after) < fading + int(round(AFTER_QUIET_S / CHUNK_S)):
+        return False
+    loud = [i for i, peak in enumerate(after) if peak >= bar]
+    return not loud or loud[-1] < fading
+
+
+def _quiet_under(peaks, begin: float, stop: float, bar: float,
+                 whole: bool = False):
+    """Whether the median 10 ms peak from `begin` to `stop` is under `bar`
+    (`whole`: every one of them) -> True / False, None when the span is
+    past the end of the audio."""
+    stop = max(stop, begin + CHUNK_S)
+    first = max(0, int(begin / CHUNK_S + 1e-6))
+    last = min(len(peaks), int(math.ceil(stop / CHUNK_S - 1e-6)))
+    under = sorted(peaks[first:last])
+    if not under:
+        return None
+    return (under[-1] if whole else under[len(under) // 2]) < bar
+
+
+def _doubted_segment(words, segments) -> int:
+    """Shape 2: the decoder's LAST segment, after one at least, short, and
+    one it doubts as a whole — its avg_logprob under the bar the guards
+    hold a whole window to -> its word count, 0 when there is none.
+    `segments`: (avg_logprob, word count) per segment, in order, the
+    counts adding up to `words`."""
+    spoken = [(lp, n) for lp, n in (segments or []) if n]
+    if len(spoken) < 2 or sum(n for _, n in spoken) != len(words):
+        return 0
+    logprob, count = spoken[-1]
+    if logprob is None or count > DOUBTED_WORDS:
+        return 0
+    try:
+        tail = words[-count:]
+        if float(logprob) >= DOUBTED_LOGPROB or \
+                float(tail[-1][2]) - float(tail[0][1]) > DOUBTED_S:
+            return 0
+    except (TypeError, ValueError, IndexError):
+        return 0
+    return count
+
+
+def invented_ending(words, peaks, segments=None, own=None) -> int:
+    """How many of the last `words` ((word, start, end, probability), times
+    in seconds from the start of the audio) are an ending the decoder
+    invented over the quiet, or onto the fading end of the last real word
+    -> 0 when there is none. `peaks` is the audio
+    as chunk_peaks gives it, or a callable that returns that list: it is
+    asked for only once the words themselves already look invented, so a
+    dictation that ends in speech costs nothing. `segments`, when given,
+    is (avg_logprob, word count) per segment of the decode, for the
+    second shape. `own`: how many of the last `words` are the text's own
+    (a rolling tail's, without its lead) — the walk back stays inside
+    them. The block above says what each condition is for."""
+    words = list(words or [])
+    lone = _lone_word(words)
+    run = max(_squeezed_run(words), lone, _doubted_segment(words, segments))
+    crammed = max(_crammed_run(words), lone)
+    if not run and not crammed:
+        return 0
+    audio: dict = {}
+
+    def said_nothing(count: int, onto_the_end: bool) -> bool:
+        # over quiet, or (onto_the_end) over the last of the sound
+        if not count or count >= len(words) or not _real_before(words, count):
+            return False                 # nothing real would be left
+        timed = [w for w in words[-count:] if not _mark(w)] or words[-count:]
+        try:
+            begin = min(float(w[1]) for w in timed)
+            stop = max(max(float(w[2]) for w in timed), begin + CHUNK_S)
+        except (TypeError, ValueError, IndexError):
+            return False
+        if "peaks" not in audio:
+            got = peaks() if callable(peaks) else peaks
+            audio["peaks"] = list(got or [])
+            audio["bar"] = quiet_bar(audio["peaks"]) if audio["peaks"] else 0
+        if not audio["peaks"]:
+            return False
+        quiet = _quiet_under(audio["peaks"], begin, stop, audio["bar"])
+        if quiet is None:
+            return False                 # stamped past the end of the audio
+        return quiet or (onto_the_end and _ends_the_sound(
+            audio["peaks"], stop, audio["bar"]))
+
+    if said_nothing(run, False):
+        found = _without_said_head(words, run, audio["peaks"], audio["bar"])
+    elif said_nothing(crammed, True):
+        found = crammed
+    else:
+        return 0                         # said over sound: a real word
+    if not any(str(w[0]).strip() for w in words[-found:] if not _mark(w)):
+        return found                     # empty tokens: no word to walk from
+    return _walk_back(words, found, audio["peaks"], audio["bar"], own)
+
+
+def _without_said_head(words, run: int, peaks, bar: float) -> int:
+    """A run found over the quiet without its leading words the decoder is
+    sure of (CRAMMED_P) that were said over sound -> the run that is
+    left: "... אמרתי לא תודה רבה." with a real 0.10 s "לא" at p 0.98 at the
+    head of the squeezed run over the quiet (the re-review, 2026-12-05)."""
+    while run > 1:
+        head = words[-run]
+        if _mark(head) or not str(head[0]).strip():
+            return run
+        try:
+            if float(head[3]) < CRAMMED_P or _quiet_under(
+                    peaks, float(head[1]), float(head[2]), bar) is not False:
+                return run
+        except (TypeError, ValueError, IndexError):
+            return run
+        run -= 1
+    return run
+
+
+def _walk_back(words, run: int, peaks, bar: float, own=None) -> int:
+    """The walk back from an ending of `run` words: the words before it the
+    decoder doubts (under LOW_P) with no sound at all under them go with
+    it, a lone mark only together with such a word -> the new run. It
+    stays inside the last `own` words (the text's own) and leaves a real
+    word of them. No sound at all, not the median: a real doubted word
+    stretched over the pause after it still has its own sound under it
+    (measured 2026-12-05: of the real words under p 0.5 over quiet by the
+    median, 27, six had none; S4's ".5" and "1" had 0.0005 at most)."""
+    scope = words[len(words) - own:] if own and own < len(words) else words
+    while True:
+        step = 1
+        while run + step < len(scope) and _mark(scope[-run - step]):
+            step += 1                    # marks go with the word before them
+        if run + step >= len(scope) or not _real_before(scope, run + step):
+            return run
+        word = scope[-run - step]
+        try:
+            if float(word[3]) >= LOW_P or not _quiet_under(
+                    peaks, float(word[1]), float(word[2]), bar, whole=True):
+                return run
+        except (TypeError, ValueError, IndexError):
+            return run
+        run += step
+
+
+def _real_before(words, run: int) -> bool:
+    """Whether a real word stays before the last `run` of `words`."""
+    return any(str(w[0]).strip() and not _mark(w)
+               for w in words[:len(words) - run])
+
+
+def quiet_bar(peaks) -> float:
+    """What the audio under an ending must stay below: rolling.py's quiet
+    bar (RATIO of the clip's own loud level) AND its absolute FLOOR,
+    whichever is lower — which is the FLOOR, 0.003, since the relative bar
+    is never under it. Relative alone let a loud clip's 0.045 through
+    (8% of 0.58), where a softly said real ending sits; his room is
+    0.0000-0.0009 and the 21:13 ending sat on 0.0000-0.0001."""
+    from rolling import FLOOR, quiet_threshold
+    return min(FLOOR, quiet_threshold(peaks))
+
+
 def real_length_on(mode: str, device: str) -> bool:
     """Whether a model on `device` is decoded at the real length: "cpu"
     only on the processor (the CPU tier), "always" on a card too."""
@@ -400,6 +986,16 @@ class LocalWhisperTranscriber:
     #: (real_length_on). The English detector never is: it was not
     #: trained for it.
     at_real_length = False
+    #: [local] stop_empty_passes (_without_empty_crawl): set by the
+    #: builder (transcribers._local), asked at every pass.
+    stop_empty_passes = True
+    #: [local] drop_invented_ending (invented_ending): set by the builder,
+    #: asked at every decode that reaches the end of a recording.
+    drop_invented_ending = True
+    #: The words the last live decode's invented ending took off its text,
+    #: "" when none — main.py writes them to transcripts.log (DROPPED), the
+    #: way the sidecar keeps last_words.
+    last_dropped = ""
     #: Where the seconds went, for the log and the wizard: the ivrit
     #: load, its warm-up, the English load and ITS warm-up — each alone,
     #: so a slow start can be read instead of guessed at.
@@ -413,7 +1009,9 @@ class LocalWhisperTranscriber:
         """Second model, loaded lazily and sharing the device we settled on.
         On an installed copy the detector, too, must be on disk and
         verified (models.source); a missing one is Hebrew-only, said
-        once by the caller, never a download."""
+        once by the caller, never a download. In the checkout one the
+        global cache holds whole is its folder too (models.cached): no
+        revision request to huggingface.co at every load."""
         source = models_mod.source(model_name)
         from faster_whisper import WhisperModel
         # the Hebrew model's number format, whatever the ladder settled
@@ -425,8 +1023,22 @@ class LocalWhisperTranscriber:
             ("float16" if self.device == "cuda" else "int8")
         log.info("loading English model %s on %s (%s)...", model_name,
                  self.device, compute)
-        return WhisperModel(source, device=self.device,
-                            compute_type=compute)
+        return self._no_crawl(WhisperModel(source, device=self.device,
+                                           compute_type=compute))
+
+    def _no_crawl(self, model):
+        """`model` with the empty-pass crawl stopped while
+        stop_empty_passes is on (_without_empty_crawl). A model without
+        the method (another faster-whisper) is left as it is."""
+        split = getattr(model, "_split_segments_by_timestamps", None)
+        if callable(split):
+            model._split_segments_by_timestamps = _without_empty_crawl(
+                split, lambda: bool(self.stop_empty_passes),
+                float(getattr(model, "time_precision", 0.02) or 0.02))
+        generate = getattr(model, "generate_with_fallback", None)
+        if callable(generate):
+            model.generate_with_fallback = _counting_generate(generate)
+        return model
 
     def _load_english(self) -> None:
         """The detector, loaded and warmed, into self._english — on the
@@ -612,9 +1224,9 @@ class LocalWhisperTranscriber:
                 "local.language must be pinned (the ivrit-ai fine-tune's "
                 "language autodetect is unreliable)")
         self._language = language
-        # Whisper transcribes but does not tidy; Gemini's prompt does both.
-        # Without this, moving to the local backend visibly regresses the
-        # output on real dictation (fillers, restarted sentences).
+        # Whisper transcribes but does not tidy (the Gemini engine's prompt
+        # did both, until it left on 2026-11-27). Without this the output
+        # visibly regresses on real dictation (fillers, restarted sentences).
         self._cleanup = cleanup
         self._fillers = cleanup_mod.DEFAULT_FILLERS + tuple(extra_fillers)
         # The Hebrew fine-tune transliterates short pure-English utterances
@@ -686,6 +1298,7 @@ class LocalWhisperTranscriber:
             try:
                 candidate = WhisperModel(source, device=dev,
                                          compute_type=compute, **threads)
+                self._no_crawl(candidate)
                 shorter = real_length_on(real_length, dev)
                 if shorter:
                     # before the warm-up, so the probe runs the encode
@@ -880,10 +1493,20 @@ class LocalWhisperTranscriber:
             kwargs["temperature"] = temperature
         try:
             segments, _info = model.transcribe(_pcm(wav_bytes), **kwargs)
+            segments = list(segments)
             text = " ".join(s.text.strip() for s in segments).strip()
         except Exception as e:
             raise TranscriptionError(f"study decode failed: {e}") from e
-        if text.strip(" .,!?").lower() in _HALLUCINATED_SILENCE:
+        # the live path's own check, so a witness that invented the same
+        # ending cannot vouch for it (review.tail_drop) — the Hebrew
+        # plans only: the general model's witness is left as it heard
+        if not general:
+            words = self._words_of(segments)
+            text, _dropped = self._ending(
+                words, wav_bytes, segments, chosen, text,
+                lambda n: _text_keeping(segments, len(words) - n),
+                quiet=True)
+        if text.strip(" .,!?\u2026").lower() in _HALLUCINATED_SILENCE:
             return ""
         if self._boilerplate:
             text, _removed = cleanup_mod.strip_trailing_boilerplate(
@@ -913,6 +1536,69 @@ class LocalWhisperTranscriber:
         self.last_timing = {"detect_s": round(detect_s, 3), "decode_s": 0.0}
         return model, chosen
 
+    def early_language(self, wav_bytes: bytes, lock=None) -> str | None:
+        """The release's language decision, made while the key is still
+        held -> "en" / "he", or None when it cannot be made yet.
+
+        The release asks the detector about the WHOLE recording, and
+        faster-whisper's detect_language reads only the first 30 s of the
+        speech its VAD keeps (language_detection_segments = 1). So once
+        the recording so far holds EARLY_SPEECH_S of speech, and
+        EARLY_MARGIN_S of audio after the point where it got there (VAD
+        closes a stretch of speech only after 2 s of quiet and pads it by
+        0.4 s, so a prefix decides that 30 s exactly as the whole
+        recording does), the answer is already the release's — and the
+        release need not spend 0.2-0.4 s asking. Measured 2026-11-28 on
+        479 recordings (the 50 in recent\\, the corpus's 28 English and
+        301 mixed clips, 100 Hebrew ones), replayed through the Roller as
+        they arrived (at most rolling.DECIDE_TRIES asks): it answered
+        early on 75 and agreed with the release on all 75, the 3 English
+        and 65 mixed among them, while every
+        shorter prefix (the first 5/10/15/20 s, the first rolling window,
+        everything before the tail) got English and mixed clips wrong,
+        both ways. [local] early_language. `lock`, when given, is held
+        for the detector's own pass only: the VAD and the count run
+        without it, so nothing waits on them."""
+        # self._english, never _detector(): the one "still loading" line
+        # belongs to the release, which may decide differently
+        if self._english is None:
+            return None
+        audio = _decode_pcm(wav_bytes)
+        if audio is None:
+            return None
+        import numpy as np
+        from faster_whisper.vad import collect_chunks, get_speech_timestamps
+        need, total = EARLY_SPEECH_S * DETECT_RATE, 0
+        speech = get_speech_timestamps(audio)          # detect_language's own
+        for chunk in speech:
+            length = chunk["end"] - chunk["start"]
+            if total + length >= need:
+                break
+            total += length
+        else:
+            return None
+        if len(audio) < chunk["start"] + (need - total) \
+                + EARLY_MARGIN_S * DETECT_RATE:
+            return None
+        # what detect_language(audio, vad_filter=True) would hand its
+        # encoder, made here outside the lock: the same chunks, collected
+        # the same way, so only the detector's own pass holds the model
+        pieces, _ = collect_chunks(audio, speech)
+        with lock if lock is not None else contextlib.nullcontext():
+            detector = self._english
+            if detector is None:
+                return None
+            try:
+                lang, prob, _ = detector.detect_language(
+                    audio=np.concatenate(pieces, axis=0), vad_filter=False)
+            except Exception as e:
+                log.debug("early language check failed (%s)", e)
+                return None
+        # _pick_language's rule, without its log lines: those are said at
+        # the release, and only when this answer is the one it uses
+        return "en" if lang == "en" and prob >= self._english_threshold \
+            else self._language
+
     def _decode(self, model, chosen: str, wav_bytes: bytes):
         """One decode with the live settings, and the retry after a loop
         -> (segments, text). Raises whatever faster-whisper raises."""
@@ -941,8 +1627,29 @@ class LocalWhisperTranscriber:
             got = list(segments)
             return got, " ".join(s.text.strip() for s in got).strip()
 
+        # What this decode did, pass by pass (_without_empty_crawl), for
+        # the stages line: read back by _decoder_tally on this thread.
+        stats: dict = {"mark": time.perf_counter()}
+        _tally.now = stats
+        try:
+            segs, text = self._decode_and_retry(decode, stats)
+        finally:
+            _tally.now = None
+            _tally.last = stats
+        if stats.get("stopped"):
+            # counted, never a word: so a decode that came back empty
+            # after it says why (D8)
+            log.info("decoder: ended at an empty last pass — %d pass(es), "
+                     "%d empty (%.2f s), %d word(s)",
+                     stats.get("passes", 0), stats.get("empty", 0),
+                     stats.get("empty_s", 0.0), len(text.split()))
+        return segs, text
+
+    def _decode_and_retry(self, decode, stats: dict):
+        """_decode's body: the decode, and the loop retry after it."""
         segs, text = decode()
         if _looped(text):
+            began = time.perf_counter()
             # The words a loop swallows are NOT gone — this file used
             # to say they were, and it was wrong. Measured 2026-09-05
             # on the 57 s clip whose 73-character "Xxxxx…" ate 29 s:
@@ -973,6 +1680,8 @@ class LocalWhisperTranscriber:
                          dict(pen, temperature=[0.0, 0.2, 0.4, 0.6, 0.8,
                                                 1.0])):
                 retry_segs, retry = decode(**rung)
+                stats["retries"] = stats.get("retries", 0) + 1
+                stats["retry_s"] = time.perf_counter() - began
                 if retry and not _looped(retry):
                     log.warning("decoder loop — recovered with %s "
                                 "(%d words for %d)",
@@ -984,6 +1693,82 @@ class LocalWhisperTranscriber:
                     segs, text = retry_segs, retry
                     break
         return segs, text
+
+    def _ending(self, words, wav_bytes: bytes, segs, language: str,
+                text: str, cut_text, quiet: bool = False,
+                shown=None) -> tuple[str, str]:
+        """A decode that reached the END of its recording, without its
+        invented ending (invented_ending) -> (text, the dropped words as
+        one string, "" when nothing was dropped). `words` are the words of
+        `segs` (the decode's segments), times from the start of
+        `wav_bytes`; `text` is the decode's text and `cut_text(n)` the
+        same text without its last n words. `shown`: the words `text` is
+        made of, when that is fewer than `words` (a rolling tail's lead is
+        decoded but belongs to the window before) — the dropped string
+        names only those the cut takes from `text`.
+
+        Left as it came: while [local] drop_invented_ending is off; for a
+        language the guard was not measured on (Hebrew only — an English
+        decode and the general model's witness are untouched); and when
+        the checks after it (_settle's: the loop cut, a stock phrase for
+        silence, the boilerplate tail) would leave nothing of the words
+        the cut leaves but something of the text with the ending — a said
+        "תודה רבה" plus an invented word would otherwise paste nothing.
+        Never fatal: a guard that fails costs nothing but itself. `quiet`
+        keeps the log line out (the second reading's decodes: their
+        dictation was pasted)."""
+        if not self.drop_invented_ending or not words or language != "he":
+            return text, ""
+
+        def peaks():
+            return chunk_peaks(_pcm(wav_bytes))
+        try:
+            segments = [(getattr(s, "avg_logprob", None),
+                         len(getattr(s, "words", None) or []))
+                        for s in segs]
+            count = invented_ending(
+                words, peaks, segments,
+                own=None if shown is None else len(shown))
+            if not count:
+                return text, ""
+            cut = cut_text(count)
+            # a cut that leaves words the checks would then take, where
+            # they would have left some of the uncut text: not made. A cut
+            # that leaves no words at all (a rolling tail that was all
+            # ending) loses nothing real — the real words are before it
+            if cut.strip() and not self._left_by_checks(cut) \
+                    and self._left_by_checks(text):
+                if not quiet:
+                    log.info("decoder: an invented-looking ending of %d "
+                             "word(s) kept — without it the checks after "
+                             "it would take the whole text", count)
+                return text, ""
+        except Exception as e:
+            log.debug("invented-ending check skipped (%s)", e)
+            return text, ""
+        shown = words if shown is None else list(shown)
+        gone = shown[-min(count, len(shown)):] if shown else []
+        if not quiet and gone:
+            # counted, never a word (D8): the words go to transcripts.log
+            # (main.App._note_dropped) and stay in the sidecar's `words`
+            log.info("decoder: dropped an invented ending — %d word(s) in "
+                     "%.2f s at the end, over quiet", len(gone),
+                     max(0.0, float(gone[-1][2]) - float(gone[0][1])))
+        dropped = cleanup_mod.strip_bidi_controls(
+            " ".join(str(w[0]).strip() for w in gone)).strip()
+        return cut, dropped
+
+    def _left_by_checks(self, text: str) -> str:
+        """What _settle's whole-text checks would leave of `text`, in its
+        order — the loop cut, a stock phrase for silence, the boilerplate
+        tail — with none of its log lines: asked before the checks run."""
+        text = _LOOP_RUN.sub(" ", text)
+        if text.strip(" .,!?\u2026").lower() in _HALLUCINATED_SILENCE:
+            return ""
+        if self._boilerplate:
+            text, _removed = cleanup_mod.strip_trailing_boilerplate(
+                text, self._boilerplate)
+        return text.strip()
 
     @staticmethod
     def _words_of(segs) -> list[tuple]:
@@ -1031,7 +1816,7 @@ class LocalWhisperTranscriber:
             # a sentence reads as a word the user said; the warning above
             # is what carries the loss, not a piece of the loop.
             text = _LOOP_RUN.sub(" ", text)
-        if text.strip(" .,!?").lower() in _HALLUCINATED_SILENCE:
+        if text.strip(" .,!?\u2026").lower() in _HALLUCINATED_SILENCE:
             return Window(0.0, 0.0, "", words, [], warning)
         removed: list[str] = []
         if self._boilerplate:
@@ -1044,28 +1829,73 @@ class LocalWhisperTranscriber:
         return Window(0.0, 0.0, text, words, list(removed), warning)
 
     def transcribe(self, wav_bytes: bytes,
-                   language: str | None = None) -> str:
+                   language: str | None = None, *,
+                   detected: bool = False) -> str:
         """`language` is the caller's explicit choice (a dedicated hotkey).
         It always wins — detection only runs when nothing was specified.
-        Afterwards last_timing says what the detection and the decode
-        each cost — the decode alone is what a page may call "took"."""
+        `detected`: `language` is the detector's own answer, given earlier
+        (transcribe_with_head), so an English one gets the second look an
+        English route detected here gets (_second_look); the English key's
+        never does. Afterwards last_timing says what the detection and the
+        decode each cost — the decode alone is what a page may call
+        "took"."""
         try:
             model, chosen = self._choose(wav_bytes, language)
             started = time.perf_counter()
             segs, text = self._decode(model, chosen, wav_bytes)
+            if chosen == "en" and model is not self._model \
+                    and (detected or not language):
+                segs, text, chosen = self._second_look(segs, text,
+                                                       wav_bytes)
             self.last_timing["decode_s"] = round(
                 time.perf_counter() - started, 3)
+            self.last_timing.update(_decoder_tally())
         except Exception as e:
             raise TranscriptionError(f"local transcription failed: {e}") from e
-        window = self._settle(self._words_of(segs), text)
+        words = self._words_of(segs)
+        text, dropped = self._ending(
+            words, wav_bytes, segs, chosen, text,
+            lambda n: _text_keeping(segs, len(words) - n))
+        window = self._settle(words, text)
         self.last_words = window.words
         self.last_removed = window.removed
         self.last_warning = window.warning
         self.last_windows = []
+        self.last_dropped = dropped
         text = window.text
         if not text:
-            return ""        # treated as "no speech", same as Gemini
+            return ""        # treated as "no speech"
         return self.clean_text(text)
+
+    def _second_look(self, segs, text: str, wav_bytes: bytes):
+        """An English route the detector chose, looked at once more
+        (EN_DOUBT_P) -> (segs, text, language). When the general model
+        doubted its own words, the Hebrew model decodes the recording too,
+        with the live settings, and its words win only when they are surer
+        by EN_SURER; otherwise the English decode stands as it came. Never
+        fatal: a Hebrew decode that fails leaves the English one."""
+        sure = sureness(self._words_of(segs))
+        if sure is None or sure >= EN_DOUBT_P:
+            return segs, text, "en"
+        try:
+            he_segs, he_text = self._decode(self._model, self._language,
+                                            wav_bytes)
+        except Exception as e:
+            log.debug("the second look at an English route failed (%s)", e)
+            return segs, text, "en"
+        he_sure = sureness(self._words_of(he_segs))
+        if he_sure is not None and he_sure > sure + EN_SURER:
+            # counted, never a word (D8)
+            log.info("detected English, but the general model doubted its "
+                     "words (p %.2f) and the %s model did not (p %.2f) — "
+                     "using %s", sure, self._language, he_sure,
+                     self._language)
+            return he_segs, he_text, self._language
+        log.info("detected English; the general model doubted its words "
+                 "(p %.2f) and the %s model was no surer (p %s) — kept "
+                 "English", sure, self._language,
+                 "-" if he_sure is None else f"{he_sure:.2f}")
+        return segs, text, "en"
 
     def clean_text(self, text: str) -> str:
         """The filler cleanup a transcript gets on its way out — the same
@@ -1116,10 +1946,26 @@ class LocalWhisperTranscriber:
                                       wav_bytes)
         except Exception as e:
             raise TranscriptionError(f"local transcription failed: {e}") from e
-        words = self._words_of(segs)
-        if (lead_s or keep_s is not None) and words:
+        decoded = words = self._words_of(segs)
+        trimmed = bool((lead_s or keep_s is not None) and words)
+        if trimmed:
             words, text = _trim(segs, lead_s, keep_s)
-        return self._settle(words, text)
+        # keep_s None: the stretch runs to the end of the recording (the
+        # tail, transcribe_with_head), the one window an ending can be
+        # invented at; a window in the middle has speech after it. Asked
+        # of every word the decode wrote, the lead's included, so the
+        # real words before the ending may sit in the lead.
+        dropped = ""
+        if keep_s is None:
+            text, dropped = self._ending(
+                decoded, wav_bytes, segs, self._language, text,
+                (lambda n: _trim(segs, lead_s, keep_s, drop_last=n)[1])
+                if trimmed else
+                (lambda n: _text_keeping(segs, len(decoded) - n)),
+                shown=words)
+        window = self._settle(words, text)
+        window.dropped = dropped
+        return window
 
     def transcribe_with_head(self, wav_bytes: bytes, head,
                              language: str | None = None) -> str:
@@ -1135,8 +1981,17 @@ class LocalWhisperTranscriber:
         before it, which is decoded again in its place.
         """
         from rolling import LEAD_S, MIN_TAIL_S
+        early = None if language else getattr(head, "language", None)
+        if early == "en" and self._english is None:
+            # the English model went aside (room for a game) after it
+            # answered: English to the Hebrew model is the one thing worse
+            # than asking again, so the release decides, as always
+            early = None
         try:
-            model, chosen = self._choose(wav_bytes, language)
+            model, chosen = self._choose(wav_bytes, language or early)
+            if early:
+                self.last_timing["early_language"] = early
+                log.info("language decided while you spoke: %s", early)
         except Exception as e:
             raise TranscriptionError(f"local transcription failed: {e}") from e
         if model is not self._model or chosen != self._language:
@@ -1144,7 +1999,11 @@ class LocalWhisperTranscriber:
             # The whole recording, the old way — these are short.
             log.info("rolling: the recording is not %s — decoding it whole",
                      self._language)
-            return self.transcribe(wav_bytes, language=chosen)
+            text = self.transcribe(wav_bytes, language=chosen,
+                                   detected=not language)
+            if early:
+                self.last_timing["early_language"] = early
+            return text
         total_s = _wav_seconds(wav_bytes)
         windows = list(head.windows)
         start = float(head.end_s)
@@ -1161,11 +2020,14 @@ class LocalWhisperTranscriber:
         except Exception as e:
             raise TranscriptionError(f"local transcription failed: {e}") from e
         self.last_timing["decode_s"] = round(time.perf_counter() - began, 3)
+        self.last_timing.update(_decoder_tally())
         self.last_words = [(word, round(begin + w.start_s, 2),
                             round(end + w.start_s, 2), p)
                            for w in windows
                            for word, begin, end, p in w.words]
         self.last_removed = [r for w in windows for r in w.removed]
+        self.last_dropped = " ".join(w.dropped for w in windows
+                                     if getattr(w, "dropped", ""))
         self.last_warning = next((w.warning for w in windows if w.warning),
                                  None)
         # The windows as they went into this text, the tail's included,
@@ -1177,10 +2039,29 @@ class LocalWhisperTranscriber:
         return self.clean_text(text)
 
 
-def _trim(segs, lead_s: float, keep_s: float | None):
+def _text_keeping(segs, keep: int) -> str:
+    """The text of `segs` with only their first `keep` words: every segment
+    before the cut whole, as the decoder wrote it, and the one the cut goes
+    through rebuilt from its own words the way _trim rebuilds a window."""
+    parts: list[str] = []
+    seen = 0
+    for s in segs:
+        ws = list(getattr(s, "words", None) or [])
+        if seen + len(ws) <= keep:
+            parts.append(str(s.text).strip())
+            seen += len(ws)
+            continue
+        if keep > seen:
+            parts.append("".join(str(w.word) for w in ws[:keep - seen]).strip())
+        break
+    return " ".join(p for p in parts if p).strip()
+
+
+def _trim(segs, lead_s: float, keep_s: float | None, drop_last: int = 0):
     """Keep the words whose MIDDLE lies in [lead_s, lead_s + keep_s), re-
     timed so the stretch starts at 0, and the text rebuilt from them
-    -> (words, text).
+    -> (words, text). `drop_last` leaves that many of the last kept words
+    out of the text only (invented_ending): the words stay the decoder's.
 
     The middle, not the start: the boundary sits in a pause, so a word's
     middle is well clear of it on one side or the other, while its start
@@ -1205,6 +2086,8 @@ def _trim(segs, lead_s: float, keep_s: float | None):
                          round(stop - lead_s, 2),
                          round(float(w.probability), 3)))
             raw.append(str(w.word))
+    if drop_last > 0:
+        raw = raw[:max(0, len(raw) - drop_last)]
     return kept, "".join(raw).strip()
 
 

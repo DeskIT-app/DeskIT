@@ -16,7 +16,7 @@ submission form (linked from the release page) and to us with the false-positive
 Comparable open-source dictation apps, signed ones included, get re-flagged on new releases.
 
 **Smart App Control blocks it.**
-Smart App Control allows only signed or Store apps. Use the Store build when it exists, or
+Smart App Control allows only signed or Store apps. Use the [Store build](https://apps.microsoft.com/detail/9PCJJQV52NVZ), or
 turn Smart App Control off — Windows lets you do that once.
 
 **The model download is stuck or failed.**
@@ -24,18 +24,18 @@ Home shows the model's row with its button; a download resumes on the next start
 it stopped. If it never finishes, **Settings > Dictation > Delete and re-download** removes the
 partial folder — DeskIT never loads a partial model. A managed or filtered network may block
 github.com; the **Network** place shows the refused host. This is the top issue of every
-comparable app, which is why the download asks first, shows bytes, and resumes.
+comparable app, which is why the download runs by itself in the background, says on Home how
+far it is, and resumes.
 
 **I have no NVIDIA card — does it work?**
 Yes, on the processor, with a Hebrew model trained to hear a short sentence at its own length:
-a 5-second sentence is text in about a second, a 20-second one in about three. Two ways to make
-it faster still: a free Groq key with cloud transcription under **Settings > Privacy** (your audio
-leaves this PC to Groq under your key, and the consent card says so), or an NVIDIA card. AMD
-and Intel GPUs are planned.
+a 5-second sentence is text in about a second, a 20-second one in about three. Your voice never
+leaves this PC: there is no cloud transcription, and a cloud key adds text features only
+([chapter 5](05-cloud)). An NVIDIA card makes it faster; AMD and Intel GPUs are planned.
 
 **The dot stays amber ("transcribing…") for a long time.**
-See the previous answer. A card appears once when a transcription passes 10 seconds and
-offers the same two options.
+See the previous answer: on a PC without an NVIDIA card, that is the normal speed. With an
+NVIDIA card, **Settings > Dictation** says whether the card is doing the work.
 
 **Do I need Ollama?**
 No. Ollama is optional; without it the "On this computer" entries are hidden from the
@@ -58,24 +58,35 @@ device under **Settings > General**. The wizard (`main.py --setup`) shows the ba
 
 **Where are my keys, and can you see them?**
 Control Panel > Credential Manager > Windows Credentials > `DeskIT/groq`, `DeskIT/gemini`.
-They go only to api.groq.com / generativelanguage.googleapis.com under your account;
+DeskIT sends each as it is only to its provider (api.groq.com / generativelanguage.googleapis.com),
+under your own account there. While your settings sync to your DeskIT account, a copy goes
+there too, locked with a key only your own devices hold, so the server cannot read it;
 [chapter 4](04-privacy) shows how to verify that yourself.
 
 **What leaves my PC when everything is off?**
-Nothing — not even the update check, if you turned that switch off. The **Network** place is
-empty during plain dictation.
+Never your voice. DeskIT needs an account, and while you are signed in one connection to the
+account server stays open: with every cloud switch off, both syncs withdrawn and the update
+check off, what passes is that something changed and which of your devices changed it, your
+account's and each device's row (its name and versions), and, while a device asks to join,
+its name and code — never a word you said. The **Network** place shows every request. Offline
+mode, on **Settings > Privacy**, stops all of it, and dictation keeps working.
 
 **Does the phone app send my voice through the internet?**
-No: phone → your PC over your own Tailscale network, TLS to your PC's certificate; there is
-no relay.
+At home, no: phone → your PC over your own Wi-Fi, TLS to your PC's certificate. Away from home
+it goes through your account, every piece locked with your account's own key, so the server
+carries bytes it cannot open and your PC writes it down. Only the phone's cloud backup, when no
+PC of yours answers, sends a recording to Groq or Gemini with your own key; you can turn it off
+in the phone's Settings.
 
 **How do I delete everything?**
 [Chapter 8](08-your-data): the reset command, or uninstall and answer Yes to "Remove my data
 too?", then remove the keys in Credential Manager.
 
 **Can I move DeskIT to another PC?**
-Copy `%LOCALAPPDATA%\DeskIT` into the same place on the other PC; keys are never in the
-folder, paste them again.
+Sign in with the same account there: your settings, words and keys come with it (what you
+said and the keys once another device of yours approves the new PC). Or copy
+`%LOCALAPPDATA%\DeskIT` into the same place on the other PC; keys are never in the folder,
+paste them again.
 
 **Is it free? Is there a paid tier?**
 Free and open source (Apache-2.0). The only things that can cost money are the providers'

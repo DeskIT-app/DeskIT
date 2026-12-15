@@ -164,9 +164,17 @@ WORDS = {
     "eyebrow": "DeskIT",
     "step": "Step {n} of {total}",
     "welcome.title": "Welcome to DeskIT",
-    "welcome.lines": ("Your voice stays on this computer.",
-                      "What you said is kept in one folder you can delete.",
-                      "Nothing is sent anywhere until you turn it on yourself."),
+    # What leaves, said as the privacy policy's section 2 says it: the
+    # voice only inside a report whose Recording is on, the account's
+    # details at sign-in, the settings by the sync (on by default), and
+    # the learned words, what was said and the cloud keys sealed under
+    # the account lock. Until 2026-11-29 the last line read "Nothing you
+    # say leaves this PC unless you say yes first", which the sync has
+    # not been true to since the account came in.
+    "welcome.lines": ("Your voice stays on this PC, unless you add it to a problem report.",
+                      "Signing in sends your account details; the sync sends your settings.",
+                      "Learned words, what you said and cloud keys sync locked, for your devices only.",
+                      "Anything else of yours leaves only when you turn it on yourself."),
     "welcome.defaults": "The defaults are good. Everything can be changed later in Settings.",
     "welcome.link": "How to check this yourself",
     "welcome.privacy": "Privacy policy",
@@ -205,12 +213,12 @@ WORDS = {
     # default (2026-09-20) and had the words fixed instead.
     "account.never": ("Only your voice never leaves this PC. Your learned words and settings "
                       "are kept in your account, and so are what you said and your cloud "
-                      "keys, locked with a key only your own PCs hold. The last page lets "
+                      "keys, locked with a key only your own devices hold. The last page lets "
                       "you turn this off."),
     "account.never.signin": ("Only your voice never leaves this PC. Your learned words and "
                              "settings are kept in your account, and so are what you said and "
-                             "your cloud keys, locked with a key only your own PCs hold. "
-                             "Settings > Privacy > Withdraw turns this off."),
+                             "your cloud keys, locked with a key only your own devices hold. "
+                             "Settings > Account > Withdraw turns this off."),
     "account.none": "This copy has no account server — you can go on.",
     "account.button": "Sign in with Google",
     "account.waiting": "Waiting for Google's sign-in page in your browser…",
@@ -227,22 +235,27 @@ WORDS = {
     "account.bring_failed": ("Could not bring them right now — they arrive the next time the app "
                              "syncs. Opening DeskIT."),
     "account.failed": "Not signed in: {why}",
+    "account.restart": "Closed Google's page? Start again",
+    "account.restarted": "Stopped. Change what you need, then press the button again.",
     "account.terms": "Terms",
     "account.continue": "Continue",
-    "account.link.title": "One more step: approve this PC on your other one",
-    "account.link.line": ("Your other PC holds the key to your account — what you said and "
-                          "your cloud keys are locked with it. Open the desk there: Home "
-                          "shows this code. If it is the same, press Approve."),
+    "account.link.title": "One more step: approve this PC from another device of yours",
+    "account.link.line": ("Another device of yours holds the key to your account — what you said "
+                          "and your cloud keys are locked with it. Open DeskIT there: it shows "
+                          "this code. If it is the same, press Approve there and Same code "
+                          "here, in either order."),
+    "account.link.same": "Same code",
+    "account.link.same.done": "You pressed Same code — now press Approve on the other device.",
     "account.link.waiting": "Waiting for the approval…",
     "account.link.approved": "Approved — what you said and your cloud keys are on their way.",
-    "account.link.recovery": "No other PC at hand? Type your recovery key",
+    "account.link.recovery": "No other device at hand? Type your recovery key",
     "account.link.recovery.help": ("24 letters and digits in six groups — shown once, when it was made, "
-                                   "and never again. Lost it? Make a new one on your other PC: "
+                                   "and never again. Lost it? Make a new one on a PC that is in: "
                                    "Settings > Account > Replace the recovery key."),
     "account.link.recovery.button": "Open",
     "account.link.failed": "Not opened: {why}",
     "account.link.later": "Later",
-    "account.link.later.line": ("You can do this later from Settings > Account, on either PC. "
+    "account.link.later.line": ("You can do this later from Settings > Account. "
                                 "Until then DeskIT works here with your words and settings; what "
                                 "you said and your cloud keys stay locked."),
     "mic.title": "Which microphone?",
@@ -323,7 +336,9 @@ WORDS = {
     "extras.awake": "Keep this PC awake while DeskIT runs",
     "extras.awake.help": "Stops Windows from sleeping while it runs; Settings > General turns it off.",
     "extras.updates": "Check for updates weekly",
-    "extras.updates.help": "One request to github.com, no identifier sent.",
+    # A look is a few requests (api.github.com, then github.com and its
+    # download host for latest.json), not one (security audit 2026-12-05, P10).
+    "extras.updates.help": "A few requests to GitHub once a week, no identifier sent.",
     "extras.claude": "Connect Claude Code",
     "extras.claude.help": "Two hook lines in ~/.claude/settings.json: when Claude Code finishes or asks, DeskIT shows a card.",
     "extras.claude.other": "Claude Code is connected to another DeskIT copy ({folder}). Turn this on to move it here.",
@@ -334,23 +349,41 @@ WORDS = {
     "done.autostart": "Start with Windows",
     "done.autostart.help": "Windows starts it when you sign in; Settings > General turns it off.",
     "done.phone": "Dictate from your phone",
-    "done.phone.help": "This PC listens for the DeskIT keyboard on your Tailscale address (Settings > Phone shows how).",
+    "done.phone.help": "Your phone sends what you say to this PC, and the words come back to it. Settings > Phone shows how.",
     "done.sync": "Keep my words, settings and what I said in my account",
     "done.sync.help": ("On any PC you sign in on, DeskIT then hears you your way from the first "
                        "sentence, and the Said page is the same page: the words it learned "
                        "from you, the settings you changed, the text of what you said and "
                        "your cloud keys follow you there — what you said and the keys locked "
-                       "with a key only your own PCs hold. Never your voice. "
-                       "Settings > Privacy > Withdraw turns it off."),
+                       "with a key only your own devices hold. Never your voice. "
+                       "Settings > Account > Withdraw turns it off."),
     "cloud.title": "Cloud keys",
-    "cloud.sub": ("Free keys for the features that need a language model. Only the text "
-                  "leaves this PC, never your voice; Settings > Privacy changes it later."),
+    # A switch here IS the cloud-text consent (the owner, 2026-09-19:
+    # "whoever turns it on, that is enough"), recorded with the consent
+    # card's text_version, so the page says what that card says before the
+    # switch: what leaves (the card's WHAT), to whom on whose key (the card
+    # title and ACCOUNT), and each provider's own sentence (the card's
+    # TERMS, consent_card._GROQ / _GEMINI, word for word; a test holds them
+    # equal). Until 2026-12-05 it said only "Only the text leaves this PC",
+    # and the yes it recorded also covered the second reading and Claude's
+    # last message, which the page never named (security audit, P2).
+    "cloud.sub": ("A switch on is your yes to send text, never your voice, under your own "
+                  "key: what you dictate or select, each pasted dictation again for the "
+                  "second reading, and Claude Code's last message for its card. "
+                  "Settings > Privacy turns it off."),
     "cloud.free": "Free · no credit card",
-    "cloud.groq.unlocks": ("Fixes the words it misheard, puts in punctuation ({punctuate}) "
-                           "and translates what you select ({translate})."),
-    "cloud.groq.without": "Without it, what you say is pasted exactly as heard and those two keys do nothing.",
-    "cloud.gemini.unlocks": "Translates what you select into English ({translate}), first and best.",
-    "cloud.gemini.without": "Without it, Groq translates (if it is on); with neither, {translate} does nothing.",
+    # Since 1.0.12 (polish.when = "never" by default) the key fixes no
+    # word before the paste: what it does for the words is the second
+    # reading's card after it (review.Reader asks Groq), yes only.
+    "cloud.groq.unlocks": ("Proposes fixes for misheard words on a card, puts in punctuation "
+                           "({punctuate}) and translates what you select ({translate})."),
+    "cloud.groq.without": "Without it, no model proposes fixes and those two keys do nothing.",
+    "cloud.groq.terms": ('Groq: "not permitted to use Inputs or Outputs for training"; nothing kept '
+                         'by default. 18+.'),
+    "cloud.gemini.unlocks": "Translates what you select into English ({translate}) when Groq cannot answer.",
+    "cloud.gemini.without": "Without it, Groq translates alone (if it is on); with neither, {translate} does nothing.",
+    "cloud.gemini.terms": ('Google (Gemini, free tier): used "to provide, improve, and develop Google '
+                           'products"; humans may read it. Not for the EU, UK or Switzerland. 18+.'),
     "cloud.wait": "Turn the switch off, or save a working key.",
     "cloud.checking": "Checking the key…",
     "done.title": "DeskIT is ready",
@@ -1511,6 +1544,16 @@ class Wizard:
         signed in opens on the signed card; a copy without a project
         says so and lets Next through."""
         self._head(WORDS["account.title"], WORDS["account.sub"])
+        if getattr(self, "_account_state", "idle") == "waiting":
+            # the page drawn again while Google's page is open (Back and
+            # Next, a road switch): the same as Start again, or the old
+            # listener would sign in under the name the field had then
+            try:
+                import sb
+                sb.stop_sign_in()
+            except Exception:                              # noqa: BLE001
+                pass
+            self._signin_attempt = getattr(self, "_signin_attempt", 0) + 1
         self._account_state = "idle"
         self._link_state = getattr(self, "_link_state", "idle")
         try:
@@ -1677,6 +1720,13 @@ class Wizard:
                    bg=bg).pack(side="right")
         self.account_line = self._line("", parent=f, bg=bg, colour=ui.DIM,
                                        size=9, width=INNER - 40, pady=(12, 0))
+        # the way back while Google's page is open (the owner's clean week,
+        # 2026-11-29: he closed it and came back); packed only while waiting
+        self.restart_link = tk.Label(f, text=WORDS["account.restart"], bg=bg,
+                                     fg=ui.ACCENT_TEXT, font=(ui.UI, 9, "underline"),
+                                     cursor="hand2", anchor="w")
+        self.restart_link.bind("<Button-1>", lambda _e: self._restart_sign_in())
+        self.account_card = card
         self._fit(card)
         other = self.sky.label(self.account_holder,
                                text=WORDS["account.other.have" if creating else "account.other.new"],
@@ -1693,6 +1743,58 @@ class Wizard:
             self.name_box.bind_entry("<Return>", lambda _e: self._sign_in())
             self.name_box.entry.focus_set()
             self._name_typed()
+        if getattr(self, "_account_state", "idle") == "waiting":
+            self._signin_waiting(True)     # a road switched while Google's page is open
+
+    def _signin_waiting(self, on: bool) -> None:
+        """While Google's page is open the name on screen is the name kept:
+        the field is read-only from the press until the sign-in ends or Start
+        again (the owner, 2026-11-29: a name changed while Google's page was
+        open was silently dropped and the first one kept), and Start again is
+        shown under the card. The Field's readonlybackground is its well, so
+        only the name dims while it is held."""
+        box = getattr(self, "name_box", None)
+        if box is not None and box.winfo_exists():
+            if on and str(box.entry.cget("state")) != "readonly":
+                box.held_fg = box.entry.cget("fg")
+                box.entry.configure(state="readonly", fg=ui.DIM)
+            elif not on and str(box.entry.cget("state")) == "readonly":
+                box.entry.configure(state="normal", fg=getattr(box, "held_fg", ui.FG))
+        if on:
+            # a card rebuilt mid-wait (a road switch) says so as well
+            if self.signin is not None and self.signin.winfo_exists():
+                self.signin.enable(False)
+            line = getattr(self, "account_line", None)
+            if line is not None and line.winfo_exists():
+                line.configure(text=WORDS["account.waiting"], fg=ui.DIM)
+        link = getattr(self, "restart_link", None)
+        if link is None or not link.winfo_exists():
+            return
+        if on and not link.winfo_manager():
+            link.pack(anchor="w", pady=(4, 0))
+        elif not on and link.winfo_manager():
+            link.pack_forget()
+        card = getattr(self, "account_card", None)
+        if card is not None and card.winfo_exists():
+            self._fit(card)
+
+    def _restart_sign_in(self) -> None:
+        """Start again: the waiting sign-in stops (sb.stop_sign_in), its late
+        answer is left behind (the attempt number moves on), and the card is
+        as it was before the press."""
+        if getattr(self, "_account_state", "idle") != "waiting":
+            return
+        import sb
+        sb.stop_sign_in()
+        self._signin_attempt = getattr(self, "_signin_attempt", 0) + 1
+        self._account_state = "idle"
+        self._account_result = None
+        self._signin_waiting(False)
+        if self.account_line.winfo_exists():
+            self.account_line.configure(text=WORDS["account.restarted"], fg=ui.DIM)
+        if self.signin is not None:
+            self.signin.enable(True)
+        self._name_typed()
 
     def _name_typed(self) -> None:
         """The name is required: the Google button follows the field."""
@@ -1842,8 +1944,9 @@ class Wizard:
                 note.configure(text=WORDS["account.bring_failed"], fg=ui.AMBER)
         if (lock or {}).get("state") == "waiting":
             # the account's key is on another PC (the lock, 2026-09-21):
-            # the words and settings came; what was said and the cloud
-            # keys wait for that PC's approval — asked for here, now,
+            # the settings came; the learned words (sealed since
+            # migration 0010), what was said and the cloud keys wait for
+            # that PC's approval — asked for here, now,
             # with the way to do it later
             self._link_open()
             return
@@ -1856,14 +1959,25 @@ class Wizard:
     # other PC's card works the same code out from that key and the
     # person presses Approve there. This page waits
     # (sb.poll_lock every LINK_POLL_S), offers the recovery key for the
-    # day no other PC is at hand, and Later for now — the desk's Account
-    # card carries the request on.
+    # day no other device is at hand, and Later for now — the desk's Account
+    # card carries the request on. Same code is this page's own press: until
+    # it, nothing handed over is opened (sb.same_code), so a dishonest server
+    # cannot answer the request by itself.
     LINK_POLL_S = 3.0
+    #: ...and past the life of the first request: a person who walked away
+    #: from this page is not worth four requests every three seconds.
+    LINK_IDLE_S = 60.0
 
     def _link_open(self) -> None:
         self._link_state = "waiting"
+        self._link_since = time.monotonic()
         self._account_show("link")
         self._link_poll_later()
+
+    def _link_wait(self) -> float:
+        import sb
+        waited = time.monotonic() - getattr(self, "_link_since", time.monotonic())
+        return self.LINK_POLL_S if waited < sb.PAIRING_TTL_S else self.LINK_IDLE_S
 
     def _account_link(self) -> None:
         import sb
@@ -1878,6 +1992,9 @@ class Wizard:
         self.link_code = tk.Label(f, text=lock.get("code") or "…", bg=bg, fg=ui.FG,
                                   font=(ui.MEDIUM, 26), anchor="w")
         self.link_code.pack(fill="x", pady=(0, 6))
+        self.same_button = tklook.Button(f, WORDS["account.link.same"], self._link_same, bg=bg,
+                                         primary=True, w=132, h=34)
+        self.same_button.pack(anchor="w", pady=(0, 8))
         self.link_line = self._line(WORDS["account.link.waiting"], parent=f, bg=bg,
                                     colour=ui.DIM, size=9, width=INNER - 40, pady=(0, 16))
         self._line(WORDS["account.link.recovery"], parent=f, bg=bg, colour=ui.FG, size=10,
@@ -1914,7 +2031,7 @@ class Wizard:
         self._link_cancel()
         if self._closing or getattr(self, "_link_state", "idle") != "waiting":
             return
-        self._link_after = self.root.after(int(self.LINK_POLL_S * 1000), self._link_poll)
+        self._link_after = self.root.after(int(self._link_wait() * 1000), self._link_poll)
 
     def _link_poll(self) -> None:
         self._link_after = None
@@ -1940,13 +2057,32 @@ class Wizard:
         if lock.get("state") == "have":
             self._link_done(approved=True)
             return
+        same = bool(lock.get("same"))
+        button = getattr(self, "same_button", None)
+        if button is not None and button.winfo_exists():
+            button.enable(not same)      # a request made afresh asks again
         line = getattr(self, "link_line", None)
         if line is not None and line.winfo_exists():
             if lock.get("error"):
                 line.configure(text=WORDS["account.link.failed"].format(why=lock["error"])[:160], fg=ui.AMBER)
             else:
-                line.configure(text=WORDS["account.link.waiting"], fg=ui.DIM)
+                line.configure(text=WORDS["account.link.same.done" if same else "account.link.waiting"],
+                               fg=ui.DIM)
         self._link_poll_later()
+
+    def _link_same(self) -> None:
+        """[Same code]: the code this page shows is the one on the other
+        device. No request and no wait in it; what was handed over is
+        taken at the next poll, before or after the Approve."""
+        import sb
+        self._link_since = time.monotonic()      # somebody is here
+        try:
+            sb.same_code(self.link_code.cget("text"))
+        except Exception as e:                             # noqa: BLE001
+            self.link_line.configure(text=WORDS["account.link.failed"].format(why=e)[:160], fg=ui.AMBER)
+            return
+        self.same_button.enable(False)
+        self.link_line.configure(text=WORDS["account.link.same.done"], fg=ui.DIM)
 
     def _link_recover(self) -> None:
         """[Open] beside the recovery key: sb.recover on a thread (half
@@ -2018,23 +2154,32 @@ class Wizard:
         self.account_name = name[:sb.NAME_MAX]
         self.account_line.configure(text=WORDS["account.waiting"], fg=ui.DIM)
         self.signin.enable(False)
+        self._signin_attempt = attempt = getattr(self, "_signin_attempt", 0) + 1
+        kept = self.account_name           # what the locked field says, kept as said
+        self._signin_waiting(True)
 
         def work() -> None:
             try:
                 gone = self._signout_thread
                 if gone is not None and gone.is_alive():
                     gone.join(15)         # Not you? still revoking: after it
+                if attempt != self._signin_attempt:
+                    return                # Start again while it waited: no browser
                 who = sb.sign_in_google()
-                if self.account_name:
+                if attempt != self._signin_attempt:
+                    return                # Start again left this one behind
+                if kept:
                     # the name is a courtesy: a refusal is logged, the
                     # sign-in stands
                     try:
-                        who["name"] = sb.set_name(self.account_name) or who.get("name", "")
+                        who["name"] = sb.set_name(kept) or who.get("name", "")
                     except Exception as e:                 # noqa: BLE001
                         log.info("setup: the name was not kept (%s)", e)
-                self._account_result = {"who": who}
+                if attempt == self._signin_attempt:
+                    self._account_result = {"who": who, "attempt": attempt}
             except Exception as e:                         # noqa: BLE001
-                self._account_result = {"error": str(e)}
+                if attempt == self._signin_attempt:
+                    self._account_result = {"error": str(e), "attempt": attempt}
         threading.Thread(target=work, daemon=True, name="wizard-signin").start()
 
     def _account_poll(self) -> None:
@@ -2044,7 +2189,12 @@ class Wizard:
         result = getattr(self, "_account_result", None)
         if result is None:
             return
+        if result.get("attempt") != getattr(self, "_signin_attempt", 0):
+            if self._account_result is result:
+                self._account_result = None  # an attempt Start again left behind
+            return
         self._account_state = "idle"
+        self._signin_waiting(False)
         if result.get("who"):
             self.result.signed_in = True
             # the sign-in road owes its promise once the server answers
@@ -2656,7 +2806,10 @@ class Wizard:
         privacy.grant("cloud_text") with the card's text_version; off on
         both cards withdraws it. Under a switch that is on, the key's row
         (keyrow.KeyRow: locked dots + Change key once a key works); Next
-        waits while a card is on without a working key."""
+        waits while a card is on without a working key. Because the switch
+        is the consent, the page says what the consent card says first
+        (2026-12-05, security audit P2): the sub line names what leaves,
+        and each card carries its provider's own sentence."""
         self._head(WORDS["cloud.title"], WORDS["cloud.sub"])
         self.switches = {}
         keys = {"punctuate": _pretty(self.cfg.punctuate_hotkey) or "its key",
@@ -2664,6 +2817,8 @@ class Wizard:
         self.cloud_rows: dict[str, object] = {}
         self.cloud_slots: dict[str, tk.Frame] = {}
         self.cloud_cards: dict[str, ui.Card] = {}
+        self.cloud_without: dict[str, tk.Label] = {}
+        self.cloud_unlocks: dict[str, tk.Label] = {}
         for i, name in enumerate(("groq", "gemini")):
             card = self._card(pad=16)
             card.pack(fill="x", pady=(0, 12))
@@ -2678,11 +2833,25 @@ class Wizard:
                      font=(ui.UI, 12, "bold"), anchor="w").pack(side="left")
             tk.Label(top, text=WORDS["cloud.free"], bg=ui.CARD, fg=ui.FAINT,
                      font=(ui.UI, 9)).pack(side="right")
+            # What the key unlocks, what is missing without it, and the
+            # provider's own sentence about what it does with the text (the
+            # consent card's TERMS block: the switch is the consent). The
+            # "without" line goes while the card is on — the choice it
+            # argues for is made, and its room is the key row's: with both
+            # cards on the page must still show both rows (2026-12-05).
             for key, fg, size in ((f"cloud.{name}.unlocks", ui.FG, 10),
-                                  (f"cloud.{name}.without", ui.DIM, 9)):
-                tk.Label(card.body, text=WORDS[key].format(**keys), bg=ui.CARD, fg=fg,
-                         font=(ui.UI, size), anchor="w", justify="left",
-                         wraplength=INNER - 54 - 36).pack(fill="x", padx=(54, 0), pady=(4, 0))
+                                  (f"cloud.{name}.without", ui.DIM, 9),
+                                  (f"cloud.{name}.terms", ui.DIM, 9)):
+                label = tk.Label(card.body, text=WORDS[key].format(**keys), bg=ui.CARD,
+                                 fg=fg, font=(ui.UI, size), anchor="w", justify="left",
+                                 wraplength=INNER - 54 - 36)
+                if key.endswith(".unlocks"):
+                    self.cloud_unlocks[name] = label
+                if key.endswith(".without"):
+                    self.cloud_without[name] = label
+                    if self.clouds[name]:
+                        continue
+                label.pack(fill="x", padx=(54, 0), pady=(2, 0))
             slot = tk.Frame(card.body, bg=ui.CARD)
             slot.pack(fill="x", padx=(54, 0))
             self.cloud_slots[name] = slot
@@ -2725,6 +2894,13 @@ class Wizard:
                 return
         self.clouds[name] = on
         self.extras["cloud"] = any(self.clouds.values())
+        without = getattr(self, "cloud_without", {}).get(name)
+        if without is not None:
+            if on:
+                without.pack_forget()
+            elif not without.winfo_manager():
+                without.pack(fill="x", padx=(54, 0), pady=(2, 0),
+                             after=self.cloud_unlocks[name])
         if on:
             self._cloud_row(name)
         else:

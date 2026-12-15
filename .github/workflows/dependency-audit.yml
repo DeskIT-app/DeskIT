@@ -1,0 +1,74 @@
+# The weekly look at the SHIPPED Python set (security audit 2026-12-05,
+# C9/D6/D8). Dependabot reads requirements.txt, whose names carry no
+# versions, and not requirements.lock or packs.lock, so 57 known advisories
+# against wheels every installed copy carries raised no alert at all. This
+# runs osv-scanner over the two files that ARE what ships: requirements.lock
+# (the installer's base set) and packs.lock (the wheels a copy downloads by
+# itself), plus packaging/build-tools.lock, the tools the release job runs
+# before the manifest.
+#
+# osv-scanner is one exact release, Google's own Linux binary, checked
+# against the SHA-256 in that release's osv-scanner_SHA256SUMS before it
+# runs. To move it: the new tag's osv-scanner_linux_amd64 line from that
+# file (`gh release download -R google/osv-scanner <tag> -p
+# osv-scanner_SHA256SUMS -O -`).
+#
+# What the audit read and accepted is in .github/osv-scanner.toml, one id at
+# a time, each with its reason and an ignoreUntil date: past it the run is
+# red again until somebody looks. Anything else known is red.
+#
+# When: Monday mornings, on a pull request that changes either shipped lock,
+# and by hand. Not on every push: a new advisory against an old pin is news
+# about the world, not about the commit, and ci.yml must not turn red for it.
+name: dependency-audit
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"        # Mondays 05:17 UTC
+  pull_request:
+    paths: ["requirements.lock", "packs.lock"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  OSV_SCANNER_VERSION: "2.7.1"
+  OSV_SCANNER_SHA256: "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8"
+
+jobs:
+  osv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: osv-scanner, pinned and checked
+        run: |
+          set -euo pipefail
+          url="https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/osv-scanner" "$url"
+          echo "${OSV_SCANNER_SHA256}  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+          "$RUNNER_TEMP/osv-scanner" --version
+
+      # packs.lock is JSON (packs.py writes it); osv-scanner reads
+      # requirements files, so its wheels are written out as name==version
+      - name: The shipped Python set
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/packs-requirements.txt" <<'PY'
+          import json, sys
+          packs = json.load(open("packs.lock", encoding="utf-8"))["packs"]
+          wheels = [w for p in packs.values() for w in p["wheels"]]
+          assert wheels, "packs.lock lists no wheel"
+          with open(sys.argv[1], "w", encoding="utf-8") as out:
+              out.writelines(f"{w['name']}=={w['version']}\n" for w in wheels)
+          PY
+          cat "$RUNNER_TEMP/packs-requirements.txt"
+          "$RUNNER_TEMP/osv-scanner" scan source --config=.github/osv-scanner.toml \
+            -L "requirements.txt:requirements.lock" \
+            -L "requirements.txt:$RUNNER_TEMP/packs-requirements.txt" \
+            -L "requirements.txt:packaging/build-tools.lock"

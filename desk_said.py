@@ -5,7 +5,7 @@ it calls): the search, the filter chips (history.FILTERS), SAID_PAGE
 rows at a time behind a Show more (_said_more), the other PCs' REMOTE
 rows as "from <device>", the vocabulary panel beside the list
 (_vocab_panel: the count, the teach key, the last pairs it learned), a
-click on a row that copies it (_copy), and "Open transcripts.log". Same
+click on a row that copies it (_copy), and "Open the file". Same
 sources, same words — history.py is the reader both use, and the page
 only draws what this answers.
 
@@ -41,7 +41,7 @@ row by its id from the log this module read, never text the page
 sends; it goes on the clipboard through injector, the one writer of it
 (AGENTS: "Anything new that touches the clipboard goes through
 injector"), from this process, with a second try when another program
-holds it. "Open transcripts.log" opens that one fixed path.
+holds it. "Open the file" opens transcripts.log, that one fixed path.
 
 HOW IT IS REACHED. deskweb.Api.place("said", op, args) is the one caller
 (deskweb.PLACES_MOD); one Place per window, built with the window's
@@ -98,11 +98,19 @@ SUB = f"the last {HISTORY_ROWS} of what you said"
 #: under a filter or a search, which look through all of it
 SUB_ALL = "all of what you said"
 PLACEHOLDER = "Search everything you have said…"
-OLDER = "Everything older is still in transcripts.log, untouched."
-OPEN = "Open transcripts.log"
+#: plain words since the 2026-11-09 audit: the file's name was the
+#: developer's ("Everything older is still in transcripts.log")
+OLDER = "Everything older is still on this PC, untouched."
+OPEN = "Open the file"
+#: the engine's word on a row, where the log's word is the developer's
+ENGINE_WORDS = {"local": "on this PC", "groq": "Groq", "gemini": "Gemini"}
 EMPTY_OFF = "History is off (Settings > Privacy > Kept on this PC)."
 EMPTY_NONE = "Nothing here yet."
 EMPTY_MISS = "Nothing matches that."
+# A dictation that came back with no words (design-ux.md 9, 2026-11-09:
+# 77 of 1,833 OK lines, about 1 row in 25, drew as a time, a disc and a
+# blank - a row that looks broken). `[history] nothing_heard`.
+NOTHING_HEARD = "Nothing was heard"
 NOTHING_LEARNED = ("Nothing learned yet — say Yes to a second reading, or "
                    "press the teach key on a word it got wrong.")
 
@@ -178,7 +186,7 @@ class Place:
         self._by_id: dict = {}
         self._ids: list[str] = []
         self._config_at = 0.0
-        self._config: tuple = ("", None, 30)
+        self._config: tuple = ("", None, 30, True)
         self._vocab_key = None
         self._vocab_pairs: list = []
         self._vocab_count: int | None = None
@@ -218,9 +226,11 @@ class Place:
             cfg = config_mod.load_layered()
             self._config = (getattr(cfg, "correct_hotkey", "") or "",
                             getattr(getattr(cfg, "vocab", None), "max_terms", None),
-                            getattr(getattr(cfg, "history", None), "keep_days", 30))
+                            getattr(getattr(cfg, "history", None), "keep_days", 30),
+                            bool(getattr(getattr(cfg, "history", None),
+                                         "nothing_heard", True)))
         except Exception:                 # noqa: BLE001 — an unreadable config
-            self._config = ("", None, 30)
+            self._config = ("", None, 30, True)
         self._config_at = now
         return self._config
 
@@ -259,7 +269,7 @@ class Place:
         return out
 
     def _vocab(self) -> dict:
-        teach, cap, _days = self._facts()
+        teach, cap, _days, _heard = self._facts()
         try:
             st = paths.VOCAB_FILE.stat()
             vocab_stamp = (st.st_size, st.st_mtime_ns)
@@ -282,10 +292,7 @@ class Place:
             "lately": "Lately",
             "pairs": self._vocab_pairs,
             "nothing": NOTHING_LEARNED,
-            "foot": ("The best of them go into the decoder's prompt before it "
-                     f"listens — {cap} at a time." if cap
-                     else "The best of them go into the decoder's prompt "
-                          "before it listens."),
+            "foot": deskweb.listens_for(cap),
         }
 
     def read(self, filter=None, q="", shown=SAID_PAGE, **extra) -> dict:  # noqa: A002 — the page's word
@@ -342,10 +349,11 @@ class Place:
                 days.append({"key": f"{day.isoformat()}#{len(days)}",
                              "date": day.isoformat(), "day": _day_label(day, today),
                              "facts": facts, "rows": []})
-            days[-1]["rows"].append(_row(event, ident.get(id(event), "")))
+            days[-1]["rows"].append(_row(event, ident.get(id(event), ""),
+                                         heard_word=self._facts()[3]))
         empty = ""
         if not found:
-            _teach, _cap, keep_days = self._facts()
+            _teach, _cap, keep_days, _heard = self._facts()
             off = isinstance(keep_days, (int, float)) and keep_days <= 0
             empty = (EMPTY_OFF if off and not events
                      else EMPTY_NONE if not events else EMPTY_MISS)
@@ -379,7 +387,7 @@ class Place:
             return self._copy(arg)
         if do == "open":
             if not launch.open_path(history.LOG):
-                return {"ok": True, "note": "could not open transcripts.log"}
+                return {"ok": True, "note": "could not open the file"}
             return {"ok": True, "note": ""}
         return {"ok": False, "error": f"{do[:40]!r} is not a Said action"}
 
@@ -417,7 +425,7 @@ def _pair(heard: str, meant: str) -> dict:
     return {"heard": heard, "meant": meant, "rtl": deskweb.is_rtl(heard + meant)}
 
 
-def _row(event, ident: str) -> dict:
+def _row(event, ident: str, heard_word: bool = False) -> dict:
     """One event as the row draws it: its time and seconds, its kind's
     disc, its tags, the engine and latency under them, and its text —
     or, for a learned row, the pairs (the two words, not the two
@@ -427,6 +435,9 @@ def _row(event, ident: str) -> dict:
         tags.append({"t": event.label})
     if event.phone:
         tags.append({"t": "From the phone", "g": "phone"})
+    if event.cloud and not any(b.strip().startswith("from ") for b in (event.note or "").split("   ·   ")):
+        # a phone's dictation the cloud carried (PHONE_LINK_PLAN.md 2b), its phone unnamed
+        tags.append({"t": "From the cloud", "g": "globe"})
     if event.polished:
         tags.append({"t": "Polished", "g": "pip"})
     # a discarded row's note is its text (it has no other), not a tag
@@ -435,19 +446,30 @@ def _row(event, ident: str) -> dict:
         bit = bit.strip()
         if not bit:
             continue
-        if bit.startswith("from "):
+        if bit.startswith("from ") and event.cloud:
+            # One tag for a phone's dictation the cloud carried: "Dana's phone · cloud".
+            # Two ("From Dana's phone", "From the cloud") cut each other to "From …" in
+            # the row's narrow column (photographed 2026-11-11). The name and the word
+            # are apart ("s", drawn whole after it): a long name gives way first, and
+            # "cloud", which says where the words came from, is never the one cut (his
+            # "ה-Yoav של S26 Ultra · cl…", 2026-11-11).
+            tags.append({"t": bit[5:], "s": "· cloud", "g": "globe"})
+        elif bit.startswith("from "):
             tags.append({"t": _cap(bit), "g": "laptop"})
         else:
             tags.append({"t": _cap(bit)})
     meta = []
     if event.engine:
-        meta.append(event.engine)
+        meta.append(ENGINE_WORDS.get(event.engine.lower(), event.engine))
     if event.latency is not None:
-        meta.append(f"{event.latency:.1f} s latency")
+        meta.append(f"ready in {event.latency:.1f} s")
     pairs = []
     if event.kind == "learned":
         pairs = [_pair(str(w), str(r)) for w, r in (event.pairs or [])[:ROW_PAIRS]]
     text = event.text or event.note or ""
+    nothing = heard_word and event.kind == "dictation" and not text and not pairs
+    if nothing:
+        text = NOTHING_HEARD
     return {
         "id": ident,
         "kind": _KIND_CLASS.get(event.kind, "dict"),
@@ -459,7 +481,7 @@ def _row(event, ident: str) -> dict:
         "meta": meta,
         "text": "" if pairs else text,
         "rtl": deskweb.is_rtl(text),
-        "dim": event.kind == "discarded",
+        "dim": event.kind == "discarded" or nothing,
         "pairs": pairs,
         "copy": bool(event.text or event.source),
     }

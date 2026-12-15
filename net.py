@@ -41,6 +41,11 @@ under the same five rules: admitted like a request, the publishable key
 attached here, the session token injected by name into the one message
 that carries it, and two rows in the table (opened, closed).
 
+The one way IN that is not loopback — the phone's door at home,
+``serve_tls()`` below, PHONE_LINK_PLAN.md stage 1 — lives here too, because
+rule 1 is about ``ssl`` and ``socket`` and it would need both: nothing else
+may import them. It writes a row per connection like everything else.
+
 Gemini speaks REST through here too (gemini_pool.Client, plan 5.6): the
 google-genai SDK, which owned its own httpx client and read the key from
 the environment on its own, is gone, and with it the transport this
@@ -48,6 +53,7 @@ module used to build for it.
 """
 from __future__ import annotations
 
+import hashlib
 import http.client
 import logging
 import socket
@@ -128,14 +134,22 @@ GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/"
 
 #: Why a request is made — the closed vocabulary of 5.4, plus ``reading``
 #: (the read-aloud writer, reading.py), ``notify`` (the Claude Code
-#: hook's knock on our own listener) and ``summary`` (the one sentence
-#: a "Claude finished" card carries instead of the message's first
-#: lines, notify.Summary, 2026-09-21), which the plan's list predates.
+#: hook's knock on our own listener), ``summary`` (the one sentence a
+#: "Claude finished" card carries instead of the message's first lines,
+#: notify.Summary, 2026-09-21), ``phone`` (a connection that came IN,
+#: to the door at home, ``serve_tls``) and ``link`` (the sealed relay
+#: through the account, relay.py: a PC's answer to a phone away from home,
+#: sealed under the account key, as a broadcast on the account's own
+#: topic), which the plan's list predates. No ``transcribe`` since
+#: 2026-11-27: nothing on this PC sends a recording to a provider any more
+#: (house rule 2; the Gemini speech engine left), so a request that names
+#: it is a ValueError before any socket.
 PURPOSES: frozenset[str] = frozenset({
     "polish", "punctuate", "translate", "lookup", "review", "study",
-    "reading", "ask-screen", "transcribe", "key-test", "catalog", "ollama",
+    "reading", "ask-screen", "key-test", "catalog", "ollama",
     "notify", "summary", "model-download", "pack-install", "update-check",
     "update-download", "account", "report", "sync", "history", "room",
+    "phone", "link",
 })
 
 #: secret name -> (the one host it may go to, header, how it is written).
@@ -226,9 +240,11 @@ class EgressRefused(Exception):
 
 class DownloadError(Exception):
     """``download()`` did not finish. ``reason`` is one word for the
-    code — offline, cancelled, refused, http, short, verify — and
+    code — offline, tls, cancelled, refused, http, short, verify — and
     str(e) is the line for the log. The part file is kept for every
-    reason but verify."""
+    reason but verify. ``tls`` is a server whose certificate could not
+    be checked (CertificateUnchecked): a failure with its retries, never
+    waited out like offline."""
 
     def __init__(self, reason: str, message: str):
         super().__init__(message)
@@ -248,6 +264,41 @@ class NetError(Exception):
     def __init__(self, reason: str):
         super().__init__(reason)
         self.reason = reason
+
+
+class CertificateUnchecked(NetError):
+    """The server was reached and TLS could not check its certificate: a
+    root this PC's store lacks (GitHub's Root E46, 2026-12-02), a clock far
+    off, a proxy that signs with a root of its own. It is NOT a lost
+    connection, and nothing may read it as one — a download that waited
+    it out as "offline" said "waiting for the connection" for ever while
+    the browser worked. ``host`` and ``verify`` (OpenSSL's own reason)
+    are the whole of it: never a URL, never a body."""
+
+    def __init__(self, host: str, verify: str):
+        super().__init__(f"the certificate of {host} could not be checked ({verify})")
+        self.host, self.verify = host, verify
+
+
+#: Hosts whose certificate failure has been said in app.log this run.
+_CERT_SAID: set[str] = set()
+
+
+def _no_answer(host: str, err: BaseException) -> NetError:
+    """The NetError for a connection that got no HTTP answer: a
+    CertificateUnchecked when TLS refused the server's certificate — said
+    ONCE per host at INFO, with the host and OpenSSL's reason — and a
+    plain NetError for everything else (no route, refused, timed out)."""
+    import ssl
+
+    if isinstance(err, ssl.SSLCertVerificationError):
+        verify = str(getattr(err, "verify_message", "") or "the chain did not verify")
+        if host not in _CERT_SAID:
+            _CERT_SAID.add(host)
+            log.info("net: the certificate of %s could not be checked (%s) — "
+                     "not a lost connection", host, verify)
+        return CertificateUnchecked(host, verify)
+    return NetError(str(err) or type(err).__name__)
 
 
 class SecretMissing(NetError):
@@ -465,26 +516,103 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect())
+# Every TLS connection this app OPENS verifies its server against ONE
+# context, built here and nowhere else: the requests below, the downloads
+# that ride on them, and the websocket. (The phone's door is the other
+# way round — a server context, pinned to the account's phones — and
+# keeps its own, `_door_context`.)
+#
+# Why it is not simply ssl.create_default_context() any more (2026-12-02,
+# the owner's installed 1.0.8): since 2026-11-29 github.com and
+# api.github.com present a leaf from "Sectigo Public Server Authentication
+# CA DV E36", which chains to "Sectigo Public Server Authentication Root
+# E46". His Windows ROOT store held Sectigo's R46 and USERTrust but not
+# E46, because Windows fetches such a root only on demand, when a
+# Windows-native client (CryptoAPI, Schannel) first needs it — and Python
+# reads a COPY of the store through OpenSSL, which never asks; Chrome and
+# Edge keep a root store of their own, so browsing GitHub fetched nothing
+# either. network.log: 9 of 9 `update-check` rows SSLCertVerificationError
+# from 11-29 on, and Groq, Supabase and Hugging Face (other roots) fine.
+# The same handshake verified against certifi's bundle.
+#
+# So: Windows' store FIRST (it carries a company's own roots, which a
+# work PC's proxy may sign with) and certifi's bundle on top (pinned in
+# requirements.lock: Mozilla's list, which ships the roots Windows only
+# fetches later). Built once, at the first connection that needs it, so
+# a process that never leaves (the hook's) never reads a certificate; an
+# SSLContext nothing changes after it is built is safe to share between
+# threads. No certifi (a build without it) is one INFO line and the
+# Windows store alone, which is exactly what every copy had before.
+
+_CLIENT_TLS = None
+_CLIENT_TLS_LOCK = threading.Lock()
+
+
+def client_context():
+    """The one client SSLContext: Windows' roots plus certifi's."""
+    global _CLIENT_TLS
+    ctx = _CLIENT_TLS
+    if ctx is not None:
+        return ctx
+    with _CLIENT_TLS_LOCK:
+        if _CLIENT_TLS is None:
+            import ssl
+
+            ctx = ssl.create_default_context()
+            try:
+                import certifi
+
+                ctx.load_verify_locations(cafile=certifi.where())
+            except Exception as e:                           # noqa: BLE001
+                log.info("net: certifi's roots are not here (%s); certificates are "
+                         "checked against Windows' store alone", type(e).__name__)
+            _CLIENT_TLS = ctx
+        return _CLIENT_TLS
+
+
+class _HTTPS(urllib.request.HTTPSHandler):
+    """urllib's HTTPS handler, verifying with `client_context()`, asked
+    for at the first https request rather than when this module loads."""
+
+    def https_open(self, req):
+        return self.do_open(http.client.HTTPSConnection, req,
+                            context=client_context())
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect(), _HTTPS())
+#: For 127.0.0.1, NO proxy of any kind (2026-11-09 audit, security-local
+#: 4). urllib's default ProxyHandler takes HTTP_PROXY or the registry's
+#: static ProxyServer, and Windows' `<local>` bypass covers only names
+#: without a dot — so 127.0.0.1 itself went to the proxy, and with it the
+#: hook's `Authorization: Bearer` and Claude's message, in clear text
+#: (Lib\urllib\request.py, _proxy_bypass_winreg_override, read in
+#: 3.11.9). A request for this PC never needs anybody between; the
+#: remote hosts keep the system's proxy, which a work PC may need.
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                            _NoRedirect(), _HTTPS())
 
 
 def _connect(method: str, url: str, headers: dict, body: bytes | None,
              timeout_s: float):
     """Open the socket. The one seam a test replaces: it returns the raw
     response (an ``HTTPError`` counts — a status is an answer) or raises
-    ``NetError`` for everything that never got one."""
+    ``NetError`` for everything that never got one — CertificateUnchecked
+    when it was the server's certificate (``_no_answer``)."""
     req = urllib.request.Request(url, data=body, headers=headers,
                                  method=method.upper())
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    local = host == LOOPBACK
     try:
-        return _OPENER.open(req, timeout=timeout_s)
+        return (_LOCAL_OPENER if local else _OPENER).open(req, timeout=timeout_s)
     except urllib.error.HTTPError as e:
         return e
     except urllib.error.URLError as e:
         reason = e.reason
-        raise NetError(str(reason)) from (
-            reason if isinstance(reason, BaseException) else e)
+        if isinstance(reason, BaseException):
+            raise _no_answer(host, reason) from reason
+        raise NetError(str(reason)) from e
     except (OSError, http.client.HTTPException, socket.timeout) as e:
-        raise NetError(str(e) or type(e).__name__) from e
+        raise _no_answer(host, e) from e
 
 
 class Response:
@@ -632,11 +760,9 @@ WS_MAX_FRAME = 4 * 1024 * 1024
 def _ws_connect(host: str, port: int, timeout_s: float):
     """The TLS socket, connected — the one seam a test replaces with a
     socket of its own (the fake server sits on the other end)."""
-    import ssl
-
     raw = socket.create_connection((host, port), timeout=timeout_s)
     try:
-        return ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+        return client_context().wrap_socket(raw, server_hostname=host)
     except Exception:
         raw.close()
         raise
@@ -709,13 +835,46 @@ class Socket:
 
     # -- in
     def _read_more(self, timeout_s: float) -> bool:
-        """More bytes into the buffer; False on a timeout."""
+        """More bytes into the buffer; False on a timeout — and on a TLS
+        read that met its deadline with a record half in, which _ssl
+        calls SSLWantReadError and which is the same thing."""
         self._sock.settimeout(timeout_s)
         try:
             chunk = self._sock.recv(65536)
         except socket.timeout:
             return False
         except OSError as e:
+            # A TLS read cut by its own deadline is a timeout, whatever
+            # _ssl calls it (2026-12-07). Python 3.11 on Windows keeps
+            # _ssl's deadline on GetTickCount64, whole milliseconds in
+            # 15.6 ms ticks, and recv_text's 1.0 s is exactly 64 of them:
+            # when the deadline's own tick lands while a TLS record is half
+            # in, the time left is exactly 0, _ssl reads 0 as a socket that
+            # does not block, and raises "The operation did not complete
+            # (read)" instead of a timeout. As a NetError it dropped the
+            # account's live socket for 5 s, and every relay piece sent in
+            # that gap was lost: 3 of 3 streamed relay dictations of a
+            # minute or more (Dev 11-28, Production 12-07 twice) lost pieces
+            # and left the PC's road; 12-07's two landed from the cloud
+            # 10 s after the release. The phone sends a piece every 3.0 s
+            # and sb reads with recv_text(1.0), so the third deadline after
+            # a piece falls on the next one, mid-record. Reproduced on
+            # loopback with this class on the shipped 3.11.9: 70 of 70 with
+            # exactly 0 ms left; 0.5 ms more on the timeout gave 0 in 120 s
+            # against 56. Read as "no data yet", 203 of 203 messages of
+            # 128 KB arrived byte-exact across 69 of them: the half record
+            # waits inside OpenSSL, the half frame in _buf. It cannot spin
+            # (each one spent its whole timeout) and it hides no dead
+            # socket: a close is b"" or a close frame, a reset
+            # ConnectionResetError, a TLS end SSLEOFError or
+            # SSLZeroReturnError. WANT_WRITE is the same deadline met by a
+            # read that had to write (TLS 1.3 can). _send keeps both as a
+            # NetError: a send that did not finish in its time already is
+            # one, as socket.timeout, and this socket sends small frames.
+            import ssl
+
+            if isinstance(e, (ssl.SSLWantReadError, ssl.SSLWantWriteError)):
+                return False
             raise NetError(str(e) or type(e).__name__) from e
         if not chunk:
             raise NetError("the server closed the websocket")
@@ -853,7 +1012,7 @@ def websocket(url: str, purpose: str, *, headers: dict | None = None,
         sock = _ws_connect(host, port, timeout_s)
     except OSError as e:
         _record(host, purpose, 0, 0, type(e).__name__, None, consent)
-        raise NetError(str(e) or type(e).__name__) from e
+        raise _no_answer(host, e) from e
     try:
         sock.sendall(request_bytes)
         sock.settimeout(timeout_s)
@@ -889,6 +1048,344 @@ def websocket(url: str, purpose: str, *, headers: dict | None = None,
     ws._buf = rest
     _record(host, purpose, ws.up, ws.down, 101, None, consent)
     return ws
+
+
+# ------------------------------------------------------------ the way in
+# The phone's door at home (PHONE_LINK_PLAN.md stage 1). A phone reaches this
+# PC straight over the house's network, with nobody in between, so here is
+# the one socket the app opens on more than loopback, and everything about
+# it is decided before a byte of what a peer says is read.
+#
+# Both ends are pinned. TLS 1.2 or newer, because Android has 1.3 only from
+# API 29 and the keyboard's minSdk is 26; a client certificate is REQUIRED,
+# and the only trust anchors are the phones the account lists. So a stranger
+# on a cafe's Wi-Fi gets a dropped handshake: nothing reaches http.server,
+# and no route ever runs for it. Measured 2026-11-06 on loopback: handshake
+# p50 1.8 ms, a megabyte round trip 10.4 ms.
+#
+# THE HANDSHAKE RUNS ON THE CONNECTION'S OWN THREAD, never in accept: a peer
+# that connects and says nothing must not stop the next phone. At most
+# DOOR_HANDSHAKES at once, each with DOOR_HANDSHAKE_S to finish, and that
+# timeout is a deadline for the whole handshake, not per read (_ssl.c's
+# do_handshake), so a peer feeding it a byte at a time gets no longer. A
+# flood costs sixteen threads for ten seconds, and past that a connection is
+# closed the moment it is accepted.
+#
+# VERIFY_X509_PARTIAL_CHAIN is what lets two phones in: their self-signed
+# certificates may share a subject (Android's default is CN=fake for
+# everyone), and without the flag OpenSSL takes the first anchor of a name:
+# three such phones gave [ok, SSLError, refused], with it [ok, ok, ok]
+# (2026-11-06). And it is why the door then checks the leaf ITSELF: with the
+# flag a chain ending in a listed certificate would verify, and only the
+# listed leaf is a phone.
+#
+# A context can gain an anchor but it cannot lose one, so a change of phones
+# builds a new context (``Door.admit``), and a phone taken off the list loses
+# its open connections there and then. No session tickets and no cached
+# session outlives that: a new context has neither, and tickets are off.
+
+#: The word in a row's purpose column for a connection that came in.
+DOOR_PURPOSE = "phone"
+#: The whole handshake, how many may run at once, and how many of those one
+#: address may hold: without that last number one host reconnecting every ten
+#: seconds holds all sixteen, and the phone never gets a turn.
+DOOR_HANDSHAKE_S = 10.0
+DOOR_HANDSHAKES = 16
+DOOR_HANDSHAKES_EACH = 4
+DOOR_BACKLOG = 32
+#: The one secret a door may be handed, by name.
+DOOR_SECRETS: frozenset[str] = frozenset({"phone_key_pass"})
+#: A peer that never got in leaves one row per address in this long: a scanner
+#: must not wash the phone's own rows out of the table it is shown in.
+DOOR_DROP_ROW_S = 60.0
+_DOOR_DROPS_KEPT = 64
+
+Peer = namedtuple("Peer", "fingerprint name")
+
+
+class DoorError(Exception):
+    """The door could not be built: the key will not open, or it is not
+    there. Never a busy port, which is the plain OSError of the bind."""
+
+
+class DoorUnread(DoorError):
+    """The key or its passphrase could not be read just now. That says
+    nothing against the key, so it is no reason to make a new one, which
+    would cost every phone its pin."""
+
+
+_Counted = None
+
+
+def _counted():
+    """An SSLSocket that counts what crosses it, for the row. Built on
+    first use, so `import ssl` stays out of every process that never opens
+    a door (the hook's among them)."""
+    global _Counted
+    if _Counted is None:
+        import ssl
+
+        class Counted(ssl.SSLSocket):
+            sent = 0
+            received = 0
+
+            def recv(self, buflen=1024, flags=0):
+                data = super().recv(buflen, flags)
+                self.received += len(data)
+                return data
+
+            def recv_into(self, buffer, nbytes=None, flags=0):
+                n = super().recv_into(buffer, nbytes, flags)
+                self.received += n
+                return n
+
+            def send(self, data, flags=0):
+                n = super().send(data, flags)
+                self.sent += n
+                return n
+
+        _Counted = Counted
+    return _Counted
+
+
+def _door_context(chain, passphrase: str, anchors: dict):
+    """A server context that takes only ``anchors`` (fingerprint -> {"der"}).
+    The passphrase is looked up HERE, by name, inside the callback OpenSSL
+    calls: it is never handed in. Without a callback OpenSSL asks for it on
+    the console, and a process with one hangs there for good (it did)."""
+    import ssl
+
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.options |= ssl.OP_NO_TICKET | ssl.OP_NO_RENEGOTIATION
+    ctx.num_tickets = 0
+    ctx.sslsocket_class = _counted()
+    try:
+        ctx.load_cert_chain(str(chain), password=lambda: _resolve(passphrase))
+    except (ssl.SSLError, ValueError) as e:           # ssl.SSLError is an OSError
+        raise DoorError(f"the door's key will not open ({type(e).__name__})") from None
+    except (OSError, NetError) as e:
+        raise DoorUnread(f"the door's key was not read ({type(e).__name__})") from None
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+    for fingerprint, phone in anchors.items():
+        try:
+            ctx.load_verify_locations(cadata=phone["der"])
+        except (ValueError, TypeError, OSError) as e:
+            log.info("door: the certificate %s could not be read (%s)", fingerprint[:12],
+                     type(e).__name__)
+    return ctx
+
+
+def _door_name(name: str) -> str:
+    """A name fit for a row: one line, no separator. It came from the
+    account's table, so it may say anything."""
+    clean = "".join(c for c in str(name or "") if c.isprintable()).replace("|", "/")
+    return clean.strip()[:40] or "a phone"
+
+
+class Door:
+    """A listening socket, who may come in, and who is in now. ``port`` is
+    the port it holds; ``admit`` changes the list; ``stop`` closes it all.
+    ``handler(sock, address, peer)`` runs on the connection's own thread
+    once the peer is proved, and the connection ends when it returns."""
+
+    def __init__(self, listener, chain, passphrase: str, ctx, anchors: dict, handler) -> None:
+        self._listener = listener
+        self.host, self.port = listener.getsockname()[:2]
+        self._chain, self._passphrase = chain, passphrase
+        self._ctx, self._known = ctx, dict(anchors)
+        self._handler = handler
+        self._lock = threading.Lock()
+        self._open: dict[str, set] = {}
+        self._cut: set = set()
+        self._slots = threading.BoundedSemaphore(DOOR_HANDSHAKES)
+        self._shaking: dict[str, int] = {}
+        self._drops: dict[str, float] = {}
+        self._closing = False
+        self._listener.settimeout(0.5)     # a close on Windows may not wake accept
+        self._thread = threading.Thread(target=self._accept, daemon=True, name="phone-door")
+        self._thread.start()
+
+    def _accept(self) -> None:
+        while not self._closing:
+            try:
+                raw, address = self._listener.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                if self._closing:
+                    return
+                time.sleep(0.05)
+                continue
+            if not self._take_place(str(address[0])):
+                # sixteen peers are in the handshake, or four from this
+                # address: this one gets nothing, and accept stays free for
+                # whoever comes when one is done
+                self._shut(raw)
+                self._dropped(address)
+                continue
+            threading.Thread(target=self._one, args=(raw, address), daemon=True,
+                             name="phone-door-peer").start()
+
+    def _take_place(self, ip: str) -> bool:
+        with self._lock:
+            held = self._shaking.get(ip, 0)
+            if held >= DOOR_HANDSHAKES_EACH or not self._slots.acquire(blocking=False):
+                return False
+            self._shaking[ip] = held + 1
+            return True
+
+    def _give_place(self, ip: str) -> None:
+        with self._lock:
+            held = self._shaking.get(ip, 0) - 1
+            if held > 0:
+                self._shaking[ip] = held
+            else:
+                self._shaking.pop(ip, None)
+        self._slots.release()
+
+    def _one(self, raw, address) -> None:
+        tls = None
+        try:
+            raw.settimeout(DOOR_HANDSHAKE_S)
+            with self._lock:
+                ctx = self._ctx
+            tls = ctx.wrap_socket(raw, server_side=True, do_handshake_on_connect=False)
+            tls.do_handshake()
+            der = tls.getpeercert(binary_form=True) or b""
+            fingerprint = hashlib.sha256(der).hexdigest()
+            with self._lock:
+                phone = None if self._closing else self._known.get(fingerprint)
+                if phone is not None:
+                    self._open.setdefault(fingerprint, set()).add(tls)
+            if phone is None:
+                raise ValueError("not a listed certificate")
+        except Exception as e:                               # noqa: BLE001 — ssl's and ours
+            log.debug("door: %s dropped (%s)", address[0], type(e).__name__)
+            self._shut(tls if tls is not None else raw)
+            self._dropped(address)
+            return
+        finally:
+            self._give_place(str(address[0]))
+        name = _door_name(phone.get("name"))
+        try:
+            tls.settimeout(None)
+            self._handler(tls, address, Peer(fingerprint, name))
+        except Exception:                                    # noqa: BLE001
+            log.debug("door: a connection from %s ended badly", name, exc_info=True)
+        finally:
+            with self._lock:
+                live = self._open.get(fingerprint)
+                if live is not None:
+                    live.discard(tls)
+                    if not live:
+                        self._open.pop(fingerprint, None)
+                cut = tls in self._cut
+                self._cut.discard(tls)
+            up, down = tls.sent, tls.received
+            self._shut(tls)
+            _record(name, DOOR_PURPOSE, up, down, "cut" if cut else "closed", None, None)
+
+    def _dropped(self, address) -> None:
+        """One row for a peer that never got in, now and then."""
+        ip = str(address[0])
+        now = time.monotonic()
+        with self._lock:
+            if now - self._drops.get(ip, -DOOR_DROP_ROW_S) < DOOR_DROP_ROW_S:
+                return
+            if len(self._drops) >= _DOOR_DROPS_KEPT:
+                self._drops.clear()
+            self._drops[ip] = now
+        _record(ip, DOOR_PURPOSE, 0, 0, "dropped", None, None)
+
+    @staticmethod
+    def _shut(sock) -> None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+    def _kick(self, tls) -> None:
+        """Wake whoever is reading ``tls``, from another thread; its own
+        thread closes it and writes the row."""
+        try:
+            socket.socket.shutdown(tls, socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def admit(self, anchors: dict) -> None:
+        """These phones, and no others, from now on. The list changes and
+        whoever left it is cut before the new context is built, so a key
+        that will not load (DoorError) can keep a new phone out and never
+        keep a forgotten one in: the leaf is checked against the list after
+        every handshake, whichever context it ran under."""
+        with self._lock:
+            self._known = dict(anchors)
+            gone = [tls for fingerprint, live in self._open.items()
+                    if fingerprint not in self._known for tls in live]
+            self._cut.update(gone)
+        for tls in gone:
+            self._kick(tls)
+        ctx = _door_context(self._chain, self._passphrase, anchors)
+        with self._lock:
+            self._ctx = ctx
+
+    def stop(self) -> None:
+        """Nothing listens, and nobody is left inside, a handshake still
+        running included: it lands on an empty list."""
+        with self._lock:
+            self._closing = True
+            self._known = {}
+            everyone = [tls for live in self._open.values() for tls in live]
+        try:
+            self._listener.close()
+        except OSError:
+            pass
+        for tls in everyone:
+            self._kick(tls)
+        self._thread.join(timeout=2)
+
+
+def bind_alone(sock) -> None:
+    """Make a listening socket this process's alone, before its bind:
+    SO_EXCLUSIVEADDRUSE (as server._Server explains), so nobody — another
+    Windows account included — can bind beside it and read what comes in.
+    For a listener that is not this module's own (sb.py's one-shot
+    sign-in callback), so that `socket` stays imported here and nowhere
+    else. A plain bind on a platform without the option."""
+    flag = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+    if flag is not None:
+        sock.setsockopt(socket.SOL_SOCKET, flag, 1)
+
+
+def serve_tls(host: str, port: int, *, chain, passphrase: str, anchors: dict, handler) -> Door:
+    """Open the door: ``chain`` is the PEM file holding the certificate and
+    its encrypted key, ``passphrase`` the NAME it is opened by, ``anchors``
+    fingerprint -> {"name", "der"} for every phone that may come in.
+
+    ``OSError`` when the port is taken, which the caller answers by trying
+    the next one; ``DoorError`` when the key will not open. The socket is
+    this process's alone (SO_EXCLUSIVEADDRUSE, as server._Server explains):
+    nobody can bind beside it and read what a phone says."""
+    if passphrase not in DOOR_SECRETS:
+        raise ValueError(f"unknown door secret {passphrase!r}")
+    ctx = _door_context(chain, passphrase, anchors)
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        flag = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if flag is not None:
+            listener.setsockopt(socket.SOL_SOCKET, flag, 1)
+        listener.bind((host, port))
+        listener.listen(DOOR_BACKLOG)
+    except OSError:
+        listener.close()
+        raise
+    return Door(listener, chain, passphrase, ctx, anchors, handler)
 
 
 # --------------------------------------------------------------- download
@@ -949,6 +1446,11 @@ def download(url: str, dest, purpose: str, *, size: int | None = None,
             r = open("GET", url, purpose, headers=headers, timeout_s=DOWNLOAD_TIMEOUT_S)
         except EgressRefused as err:
             raise DownloadError("refused", str(err)) from err
+        except CertificateUnchecked as err:
+            # the server answered: a failure with its retries, not a
+            # connection to wait for (downloads.Queue is patient only
+            # with "offline")
+            raise DownloadError("tls", f"{name}: {err}") from err
         except NetError as err:
             host = urllib.parse.urlsplit(url).hostname
             raise DownloadError("offline", f"no connection to {host}: {err}") from err

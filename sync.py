@@ -19,7 +19,12 @@ Three stores, three shapes:
     rule and ``test_sync_serializer_drops_sync_false`` holds it. Last
     writer wins by the server's ``updated_at``.
 
-``vocab.json`` -> ``vocab_sync`` (one row per learned correction).
+``vocab.json`` -> ``vocab_sealed`` (one row per learned correction).
+    Each row sealed under the account key by sb.py (migration 0010: the
+    server holds a keyed hash of the heard form and a sealed value, and
+    can neither read a word nor make one up; 0001's ``vocab_sync`` held
+    them in the clear and is only read once more, by a copy that synced
+    in it). The rows here are the words themselves, as before.
     Merged as a union keyed by what was heard: the higher ``hits`` wins,
     the newer ``meant`` wins a tie. A word forgotten here since the last
     sync (in the snapshot ``cursor.json`` keeps, gone from the file) is
@@ -31,11 +36,17 @@ Three stores, three shapes:
     into ``sync\\history.log`` as REMOTE lines that history.py folds into
     the Said page with the other machine's name on the row.
 
+These files are one of each on a PC and name no owner, so what a store
+may send also depends on who was here before: sb._take_over marks what
+another account left behind, and the marks here are how it is recognised
+without being kept a second time.
+
 The cursors — what was last pushed and pulled — live in ``sync\\cursor.json``
 under DATA_DIR, never in settings.toml (they are this PC's alone).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -65,6 +76,25 @@ LOCAL_SUFFIXES: tuple[str, ...] = ("hotkey", "chord", "device", "folder",
 #: ...and whose last segment IS one of these: positions, the port, paths.
 LOCAL_LAST: frozenset[str] = frozenset({"x", "y", "scale", "port", "host",
                                         "path", "dir", "file"})
+#: Keys whose VALUE can destroy or expose what is on another PC: never
+#: pushed, and ignored in a pull. The blob is plaintext and the server
+#: (or a stolen session) can write it (audit 2026-11-09, security-server
+#: F2): `history.keep_days = 1` arriving here prunes transcripts.log to a
+#: day on every installed copy at its next start, and 0 stops writing it.
+#: Read 2026-11-10 over the 131 keys of defaults.toml that the rules above
+#: let through; these are the ones of that kind:
+#:   history.keep_days     prunes transcripts.log (history.apply)
+#:   study.corpus_keep     trims corpus\ (study.Corpus)
+#:   vocab.keep_audio      trims recent\, the recordings (spool.Spool)
+#:   problems.keep_resolved  drops answered reports from problems.json
+#:   feedback.placeholder  is PASTED at the cursor of every dictation: a
+#:                         line break in it runs in a terminal
+#: An allowlist of the Settings place's rows would not close it:
+#: history.keep_days is one of them (Privacy > KEPT ON THIS PC).
+NEVER_SYNC: frozenset[str] = frozenset({
+    "history.keep_days", "study.corpus_keep", "vocab.keep_audio",
+    "problems.keep_resolved", "feedback.placeholder",
+})
 
 #: The blob's cap, the migration's CHECK (64 KB).
 SETTINGS_MAX_BYTES = 65536
@@ -73,9 +103,10 @@ SETTINGS_MAX_BYTES = 65536
 def syncable(key: str) -> bool:
     """May this settings key leave the PC? False for everything that
     names a device, a folder, a key binding, a position, a port, the
-    hardware tier or a consent."""
+    hardware tier or a consent — and for ``NEVER_SYNC``, whose value
+    would delete or expose something on the PC it lands on."""
     key = str(key).strip()
-    if not key:
+    if not key or key in NEVER_SYNC:
         return False
     section, _, rest = key.partition(".")
     if not rest:                                   # a top-level key
@@ -97,13 +128,197 @@ def settings_payload(overrides: dict[str, object]) -> dict[str, object]:
     return out
 
 
+#: Keys a pull never APPLIES: their value steers what this PC sends, says
+#: or switches on — text that goes into a model's prompt, which provider or
+#: model a request goes to, a device, an act with no press behind it, this
+#: machine's graphics card, a card's keys or position, a Ctrl+C in a
+#: terminal (security audit 2026-12-05, A3 and L2). The blob is plaintext
+#: and any session of the account, or the server, can write it, so a value
+#: that arrives for one of these is ignored and this PC keeps its own.
+#:
+#: TWO STEPS, because a copy from before reads the blob the old way (last
+#: writer wins on the WHOLE blob: a key missing from it is reset to its
+#: default there), and the owner's installed copy shares an account with
+#: his Dev copy:
+#:   1.0.11  a PC still PUSHES every one of these exactly as before
+#:           (syncable() and settings_payload() are unchanged), so a
+#:           1.0.8-1.0.10 copy that pulls sees no change at all; but no
+#:           1.0.11+ copy ever applies one (applies(), merge_settings()),
+#:           which closes the attack for every copy that has it.
+#:           translate.target is also held to translate.LANGUAGES at the
+#:           prompt, whatever the file says.
+#:   1.0.12  once no copy older than 1.0.11 signs in (devices.app_version
+#:           and last_seen, read on the live project before that release),
+#:           the push stops too: settings_payload() filters by applies()
+#:           instead of syncable() (which also stops HELD_HERE and every
+#:           other key outside APPLIED), and then vocab.terms (the names a
+#:           person mentions, audit P7) is no longer readable in the
+#:           plaintext blob. Until then it is, as it was before.
+#:
+#:   the prompts       translate.target (put into the translate system
+#:                     prompt word for word), vocab.terms (the decoder's seed
+#:                     hotwords), vocab.max_terms and vocab.hebrew_after_hits
+#:                     (how many, and which, learned words reach the
+#:                     decoder's prompt: the second is the guard against
+#:                     one-hit Hebrew phrases inventing words, AGENTS.md)
+#:   the providers     by their shape, below: every *.prefer (which
+#:                     provider goes first; "ollama" is the person's choice
+#:                     that the text stays on this PC), every model id
+#:                     (*_model, *.model, *.models: one provider's id goes
+#:                     into the request's path), every *_fallback and
+#:                     cold_to_* (each adds a second provider as a
+#:                     destination); and lookup.keep_alive, how long the
+#:                     local model holds this machine's graphics card
+#:   the devices       capture.audio (the microphone on every screen
+#:                     recording), camera.size and camera.fps (what this
+#:                     camera is asked for), visual_qa.voice (a voice
+#:                     installed on this PC, an argument to PowerShell)
+#:   no press          visual_qa.auto_send (a spoken question goes to the
+#:                     model with the screen, unconfirmed), and
+#:                     visual_qa.echo_to_field (it is also typed into the
+#:                     field that has the focus)
+#:   this machine      the whole [room] section (this graphics card and the
+#:                     games on it: a forged number unloads the models), a
+#:                     card's own keys (*_key: review.accept_key ...) and its
+#:                     position (card_x, card_y)
+#:   a terminal        lookup.skip_consoles (false turns the lookup key's
+#:                     copy into a real Ctrl+C, which stops what runs there)
+#: What IS applied is a list of its own, read key by key (APPLIED, below),
+#: and a key that is not on it is never applied, a new one included. This
+#: module names no provider (test_sb_imports_are_narrow), which is one
+#: reason the provider keys go by their shape; the other is that a NEW key
+#: of these shapes is classified the moment it is written: never applied,
+#: whatever its section.
+STEERS: frozenset[str] = frozenset({
+    "translate.target", "vocab.terms", "vocab.max_terms", "vocab.hebrew_after_hits",
+    "lookup.keep_alive", "capture.audio", "camera.size", "camera.fps", "visual_qa.voice",
+    "visual_qa.auto_send", "visual_qa.echo_to_field", "lookup.skip_consoles",
+})
+#: The shapes: a whole section...
+STEERING_SECTIONS: frozenset[str] = frozenset({"room"})
+#: ...a last segment that IS one of these...
+STEERING_LAST: frozenset[str] = frozenset({
+    "prefer", "model", "models", "target", "terms", "voice", "audio",
+    "keep_alive", "auto_send", "card_x", "card_y",
+})
+#: ...that ends with one of these...
+STEERING_SUFFIXES: tuple[str, ...] = ("_model", "_models", "_prefer", "_voice", "_fallback",
+                                      "_key")
+#: ...or that starts with one of these.
+STEERING_PREFIXES: tuple[str, ...] = ("cold_to_",)
+
+
+def steers(key: str) -> bool:
+    """Does this key's value steer a prompt, a provider, a device, an act
+    without a press, this machine or a terminal (``STEERS`` and its
+    shapes)? A value that arrives for such a key is never applied."""
+    key = str(key).strip()
+    if key in STEERS:
+        return True
+    section, _, rest = key.partition(".")
+    if rest and section in STEERING_SECTIONS:
+        return True
+    last = key.rsplit(".", 1)[-1]
+    return (last in STEERING_LAST or last.endswith(STEERING_SUFFIXES)
+            or last.startswith(STEERING_PREFIXES))
+
+
+#: The keys a pull may APPLY on this PC, and no other (security review
+#: 2026-12-05, X3). Until then the rule was a deny-list, "travels and does
+#: not steer", so any key it had not thought of was applied, one that
+#: defaults.toml does not even hold included (`capture.system_sound`, read
+#: by config.py, records the PC's sound into every screen recording). Now
+#: a key is applied only when it is written here, spelled exactly. Each
+#: was read against one question: could a forged value send text, audio, a
+#: screenshot or a key anywhere, start something without a press, change a
+#: privacy choice the person made, or race the clipboard? The keys of
+#: defaults.toml that travel and do not steer but failed it are HELD_HERE,
+#: with the reason; every other key is treated as the STEERS keys are:
+#: still pushed (step one above), never applied, this PC's value kept.
+#: test_a_pull_applies_only_the_keys_read_one_by_one holds that every key
+#: here is in defaults.toml, travels and does not steer, and that every key
+#: of defaults.toml that travels is here, steers or is HELD_HERE, so a new
+#: one fails until somebody has read it. One is in no list here on purpose:
+#: [polish]'s timeout named after its first provider, because this module
+#: names no provider (test_sb_imports_are_narrow). A measurement nobody
+#: sets by hand, so it is simply not applied; the test names it.
+APPLIED: tuple[str, ...] = (
+    "auto_language", "auto_pause_fullscreen", "fallback_to_local", "indicator",
+    "latch_max_seconds", "max_seconds", "min_seconds", "splash",
+    "camera.copy_to_clipboard", "camera.edit_after_shot", "camera.enabled", "camera.mirror",
+    "camera.timer",
+    "capture.after_shot", "capture.announce", "capture.copy_clip_path",
+    "capture.copy_to_clipboard", "capture.cursor", "capture.enabled", "capture.fps",
+    "capture.max_minutes", "capture.quality", "capture.toast_seconds", "capture.toast_stack",
+    "desk.web",
+    "feedback.enabled", "feedback.retry_seconds",
+    "hint.after_ms", "hint.compact", "hint.enabled", "hint.hush",
+    "history.nothing_heard",
+    "lookup.both_ways", "lookup.cache_entries", "lookup.dwell_ms", "lookup.hebrew_share",
+    "lookup.max_chars", "lookup.max_height", "lookup.max_width", "lookup.strip_niqqud",
+    "polish.cerebras_timeout_s", "polish.cloud_wait_s",
+    "polish.max_wait_s", "polish.min_chars", "polish.warm_up",
+    "problems.enabled", "problems.keep_audio",
+    "punctuate.max_wait_s", "punctuate.nikud",
+    "review.avoid_notify", "review.card_families", "review.card_seconds",
+    "review.fix_in_field", "review.llm_per_day", "review.max_changes",
+    "review.max_clip_seconds", "review.witness",
+    "shelf.enabled", "shelf.hush_notifications", "shelf.rows",
+    "study.idle_minutes", "study.llm_per_day", "study.max_clip_seconds",
+    "study.read_goal_hours", "study.read_sentences",
+    "translate.ollama_timeout_s", "translate.timeout_s",
+    "visual_qa.cloud_timeout_s", "visual_qa.enabled", "visual_qa.max_side_px",
+    "visual_qa.num_predict", "visual_qa.ollama_timeout_s", "visual_qa.speak",
+    "visual_qa.warm_on_press", "visual_qa.warmup", "visual_qa.window_alpha",
+    "vocab.enabled", "vocab.replace_after_hits",
+)
+_APPLIED: frozenset[str] = frozenset(APPLIED)
+
+#: Keys of defaults.toml that travel and do not steer by the rules above,
+#: and are still never applied from a pull, each for its reason (X3).
+#: Pushed as before; this PC keeps its own value.
+HELD_HERE: dict[str, str] = {
+    "polish.when": "whether every dictation's text goes to a cloud model "
+                   "(never -> cloud sends it all to the person's provider)",
+    "punctuate.auto": "sends every dictation's text to the punctuation model, unasked",
+    "review.enabled": "the second reading sends dictations' text to a model, unasked",
+    "study.enabled": "the study pass sends dictations' text to a model while idle",
+    "restore_delay_ms": "0 races the clipboard restore against the paste, so the "
+                        "previous clipboard (a copied password) can be pasted",
+    "translate.settle_ms": "0 races the copy: the key falls to select-all, and the "
+                           "whole field goes to the model and is pasted over",
+    "translate.max_chars": "the guard that keeps a whole document caught by "
+                           "select-all from going to the model",
+    "punctuate.max_chars": "the same guard for the punctuate key, which also "
+                           "takes the whole field when nothing is selected",
+    "capture.toast_in_shots": "false keeps the cards, and what they say, out of every "
+                              "screenshot and recording (the class of capture.audio)",
+    "capture.always_save": "false keeps every capture off the disk until Save: "
+                           "a privacy choice by its own comment",
+    "problems.shot": "a photograph of every screen in a report, which can be "
+                     "uploaded to the account's server",
+}
+
+
+def applies(key: str) -> bool:
+    """May a value for this key that arrived in a pull be written here?
+    Only for a key of ``APPLIED``, spelled exactly (X3). Every other key —
+    one that stays home (``syncable``), one that steers (``steers``), one
+    of ``HELD_HERE``, one this version has never heard of — keeps this
+    PC's own value."""
+    return isinstance(key, str) and key in _APPLIED
+
+
 def merge_settings(local: dict[str, object], remote: dict[str, object]) -> dict[str, object]:
-    """The override set this PC should hold after a pull: its own
-    machine-bound keys, and the other PC's syncable ones IN PLACE of its
-    own (last writer wins on the whole blob, so a key the other PC reset
-    to its default disappears here too)."""
-    kept = {k: v for k, v in local.items() if not syncable(k)}
-    kept.update({k: v for k, v in remote.items() if syncable(k)})
+    """The override set this PC should hold after a pull: its own value
+    for every key a pull does not apply — its machine-bound keys, every key
+    that steers, every key held here and every key outside ``APPLIED``
+    (what arrived for one is ignored, audit 2026-12-05 and X3) — and the
+    other PC's applicable ones IN PLACE of its own (last writer wins on the
+    whole blob, so a key the other PC reset to its default disappears here
+    too)."""
+    kept = {k: v for k, v in local.items() if not applies(k)}
+    kept.update({k: v for k, v in remote.items() if applies(k)})
     return kept
 
 
@@ -244,6 +459,28 @@ def vocab_changed(rows: list[dict], snapshot: dict | None) -> list[dict]:
     return out
 
 
+# ------------------------------------------- what another account left here
+
+def mark(*parts) -> str:
+    """One setting or one word pair as 16 hex digits: state.json keeps a
+    list to look things up in (sb._take_over), and a list that only has to
+    answer "was this here?" need not say any of it."""
+    body = json.dumps(parts, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
+
+
+def word_mark(entry: dict) -> str:
+    """A learned pair, or a row of one. ``hits`` is left out: the same pair
+    with another count is still the same word."""
+    return mark(str(entry.get("heard") or "").strip().lower(),
+                str(entry.get("meant") or "").strip())
+
+
+def setting_marks(overrides: dict[str, object]) -> list[str]:
+    """Every key of the override set that may travel, with its value."""
+    return sorted(mark(k, v) for k, v in overrides.items() if syncable(k))
+
+
 # ---------------------------------------------------------------- history
 
 #: The event kinds that travel (history.KINDS minus errors and discards,
@@ -252,6 +489,35 @@ HISTORY_KINDS: tuple[str, ...] = ("dictation", "translate", "punctuate",
                                   "lookup", "learned")
 HISTORY_BATCH = 500
 TEXT_MAX = 4000
+#: The ``source`` a phone seals into a history row when the cloud backup
+#: carried the dictation (PHONE_LINK_PLAN.md stage 2b): what was said, its
+#: recording deleted on the phone, the text alone sent on to the PCs.
+CLOUD_SOURCE = "phone-cloud"
+#: How such a row's engine reads in a REMOTE line, ahead of the engine:
+#: ``cloud:<engine>``. history.py takes it off again and marks the row.
+CLOUD_ENGINE = "cloud:"
+
+
+def _stamped(events):
+    """The events a row is made of, oldest first, each with the stamp its
+    row carries (``history_rows`` says why two can differ from the log)."""
+    last: dict[str, datetime] = {}                     # kind -> the ts just used
+    for ev in sorted(events, key=lambda e: e.when):
+        if ev.kind not in HISTORY_KINDS or not (ev.text or "").strip():
+            continue
+        when = ev.when.astimezone(timezone.utc).replace(
+            microsecond=ev.when.microsecond // 1000 * 1000)
+        prev = last.get(ev.kind)
+        if prev is not None and when <= prev:
+            when = prev + timedelta(milliseconds=1)
+        last[ev.kind] = when
+        yield ev, when
+
+
+def history_floor(events) -> str | None:
+    """The stamp of the newest row these events make, or None for none."""
+    newest = max((when for _ev, when in _stamped(events)), default=None)
+    return newest.isoformat(timespec="milliseconds") if newest else None
 
 
 def history_rows(events, device_id: str, after: str | None) -> list[dict]:
@@ -271,16 +537,7 @@ def history_rows(events, device_id: str, after: str | None) -> list[dict]:
     """
     rows: list[dict] = []
     since = _parse_iso(after)
-    last: dict[str, datetime] = {}                     # kind -> the ts just used
-    for ev in sorted(events, key=lambda e: e.when):
-        if ev.kind not in HISTORY_KINDS or not (ev.text or "").strip():
-            continue
-        when = ev.when.astimezone(timezone.utc).replace(
-            microsecond=ev.when.microsecond // 1000 * 1000)
-        prev = last.get(ev.kind)
-        if prev is not None and when <= prev:
-            when = prev + timedelta(milliseconds=1)
-        last[ev.kind] = when
+    for ev, when in _stamped(events):
         if since is not None and when <= since:
             continue
         rows.append({
@@ -313,22 +570,41 @@ def _parse_iso(text: str | None) -> datetime | None:
 def remote_line(row: dict, device_name: str) -> str:
     """One row of another PC as a transcripts.log line history.py reads:
     ``<local stamp> | REMOTE | <kind> | <device> | <engine> | <seconds>s | <text>``,
-    the text's newlines kept (a continuation line is the format's own).
+    the text's newlines kept, on ONE line (history.one_line escapes and marks
+    it; 2026-12-05 audit I1 — a raw line break let a text start a record of
+    its own on the Said page). The other fields are one-line words: no pipe,
+    no line break, no control or invisible mark (_field).
     A learned row's text is written ``<raw> || <text>`` — what was shown
     and what it was fixed to, the CORRECTED line's shape — so the pair
-    reaches the Corrections page's Lately list on this PC too."""
+    reaches the Corrections page's Lately list on this PC too. A phone's
+    dictation the cloud carried (``source`` CLOUD_SOURCE) has its engine
+    written ``cloud:<engine>``, so the Said page can say so."""
     when = _parse_iso(row.get("ts")) or datetime.now(timezone.utc)
     local = when.astimezone()
     stamp = local.strftime("%Y-%m-%d %H:%M:%S") + f",{local.microsecond // 1000:03d}"
-    kind = str(row.get("kind") or "dictation")
-    device = re.sub(r"\s*\|\s*", " ", str(device_name or "another PC")).strip()[:40]
-    engine = re.sub(r"\s*\|\s*", " ", str(row.get("engine") or "")).strip()
+    kind = _field(row.get("kind") or "dictation")
+    device = _field(device_name or "another PC")[:40]
+    engine = _field(row.get("engine") or "")
+    if row.get("source") == CLOUD_SOURCE:
+        engine = CLOUD_ENGINE + engine
     seconds = row.get("seconds")
     secs = f"{float(seconds):.1f}s" if seconds is not None else ""
     text = str(row.get("text") or "")
     if kind == "learned" and row.get("raw") and " || " not in text:
         text = f"{row['raw']} || {text}"
-    return f"{stamp} | REMOTE | {kind} | {device} | {engine} | {secs} | {text}"
+    import history
+    return history.one_line(stamp, f"REMOTE | {kind} | {device} | {engine} | {secs} | {text}")
+
+
+def _field(value) -> str:
+    """A middle field of a REMOTE line: the device's name and the engine are
+    plain text on the server (devices.name, history.engine), so a pipe, a
+    line break, a control or an invisible mark in them must not move a
+    field or start a line. Each is a space; runs of space are one."""
+    import unicodedata
+    text = "".join(" " if c == "|" or unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp")
+                   else c for c in str(value))
+    return re.sub(r"\s+", " ", text).strip()
 
 
 # ---------------------------------------------------------------- cursors
@@ -401,7 +677,8 @@ def forget_all() -> list[str]:
 __all__ = [
     "syncable", "settings_payload", "merge_settings",
     "vocab_rows", "merge_vocab", "vocab_snapshot", "vocab_changed",
-    "history_rows", "remote_line", "HISTORY_KINDS", "HISTORY_BATCH",
+    "mark", "word_mark", "setting_marks",
+    "history_rows", "history_floor", "remote_line", "HISTORY_KINDS", "HISTORY_BATCH",
     "read_cursor", "write_cursor", "append_remote_history", "forget_all", "forget_remote",
     "cursor_path", "remote_history_path",
 ]

@@ -1,0 +1,58 @@
+-- DeskIT — the profile guard is a trigger and nothing else (2026-12-06).
+--
+-- The project's security advisor, lint 0029
+-- (authenticated_security_definer_function_executable), named
+-- `public.profiles_guard()`: a SECURITY DEFINER function the
+-- `authenticated` role may EXECUTE, so it is listed at
+-- /rest/v1/rpc/profiles_guard. Called that way it only fails ("trigger
+-- functions can only be called as triggers", 0A000), so it was never a
+-- hole; but no client has a reason to call a definer function it is only
+-- ever guarded by. The other two names on that list, delete_me() and
+-- forget_device(), are RPCs the app calls on purpose, and they stay.
+--
+-- Why 0008 granted it: 0008 took EXECUTE on every function of ours from
+-- PUBLIC and anon and granted it to authenticated and service_role
+-- explicitly, because the CHECK helpers (is_sealed, looks_like_key, ...)
+-- run with the inserting role's privileges. That holds for a function in
+-- a CHECK; it does not hold for a trigger function. Postgres asks for
+-- EXECUTE on a trigger function once, from the role that runs CREATE
+-- TRIGGER, and never when the trigger fires, so a signed-in device that
+-- updates its own profile needs none to be guarded by it.
+--
+-- What this changes: EXECUTE on profiles_guard() goes from
+-- authenticated. The owner (postgres) and service_role keep theirs;
+-- PUBLIC and anon have had none since 0008. The function, its SECURITY
+-- DEFINER, its search_path and the trigger `profiles_guard` are
+-- untouched, and a later CREATE TRIGGER that names the function runs as
+-- postgres, which still holds EXECUTE. The other trigger functions
+-- (set_updated_at, pairings_guard, problem_reports_guard) are SECURITY
+-- INVOKER, are not linted, and keep 0008's grants.
+--
+-- Proof, on the live project (PostgreSQL 17.6), in one transaction that
+-- ended in ROLLBACK: the same steps on a throwaway anonymous account
+-- before and after this file's statement, as `authenticated` with the
+-- account's claims (sb.ensure_profile's upsert, _claim_lock's PATCH, a
+-- read; then the identity linking as the server writes it to auth.users):
+--
+--   * the writes the guard lets through went through, before and after:
+--     the first upsert, the same upsert again (its UPDATE fires the
+--     trigger), the lock's fingerprint, a version bump, and the flip of
+--     is_anonymous once auth.users said false. That flip passes only
+--     because the guard read auth.users, which the client itself may not
+--     read (42501 for the same select as `authenticated`): the trigger
+--     fired, as its owner, for a role holding no EXECUTE on it;
+--   * the writes it refuses were refused in its own words, before and
+--     after: user_id and created_at frozen, and an is_anonymous that does
+--     not follow auth.users, both ways;
+--   * `select public.profiles_guard()` as `authenticated`: before,
+--     0A000 "trigger functions can only be called as triggers"; after,
+--     42501 "permission denied for function profiles_guard".
+--
+-- has_function_privilege on it: authenticated true before and false
+-- after; anon false and service_role true both times.
+--
+-- Applied to the live project the same day with the Supabase connector;
+-- the advisor was read again after it. Idempotent: a second revoke
+-- changes nothing.
+
+revoke execute on function public.profiles_guard() from authenticated;

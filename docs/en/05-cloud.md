@@ -7,36 +7,41 @@ title: 5. Cloud features
 # 5. Cloud features
 
 **The two-sentence version.** Everything works without the cloud; the cloud features are
-extras that run under *your own* free key from Groq or Google, and each one asks you once, on
-a card that says exactly what leaves. Nothing is sent until you press **Turn on** on that
-card.
+extras that run under *your own* free key from Groq or Google, and nothing is sent until you
+turn them on yourself: with a provider's switch on the setup's **Cloud keys** page, which says
+beside it what leaves and what the provider says, or with **Turn on** on **Settings > Privacy**,
+which shows the consent card first. A key press never turns one on.
 
 ## What each feature sends
 
 | feature | what leaves this PC | to whom |
 |---|---|---|
-| Fix misheard words (the repair pass) | the text of what you just said — while you hold the key, stretches of it are sent before you release (rolling); up to 60 learned word pairs that appear in the text | Groq, under your Groq key (or Google under your Gemini key) |
+| Fix misheard words (the repair pass) | nothing: it is off unless you turn it on (**Settings > Dictation**, *Fix misheard words with a model*). On, the text of what you just said and up to 60 learned word pairs that appear in it | Groq, under your Groq key (or Google under your Gemini key) |
 | Punctuation, translation, lookup | the text or the selection | the same |
-| The second reading's cloud pass | the text | the same |
-| Cloud transcription (PCs without an NVIDIA card) | the recording of what you said, 16 kHz WAV, up to 20 MB per request | Groq or Google, under your key |
+| The second reading's cloud pass | every pasted dictation once more, in the background (the second reading is on by default) | the same |
+| The "Claude finished" card, if you connected Claude Code | the head and the tail of the message Claude Code finished with (up to 5,000 characters), so the card can say it in one sentence; never stored | Groq only |
 | Ask the screen | a JPEG of the region you selected (long side at most 1344 px), your question, earlier questions and answers in the same card | Groq or Google, under your key |
-| Weekly update check | nothing about you: one request to api.github.com | GitHub |
+| Weekly update check (on by default) | nothing about you: a few requests a week to api.github.com, github.com and its download host | GitHub |
 
-Each of these is a **gate** on **Settings > Privacy > WHAT MAY LEAVE THIS PC**. A gate opens
-only through its consent card — never from the settings file — and closes at once from the
-same tab. The card carries the provider's own sentence about your data and the version of
-those terms; when the provider changes its terms, the card comes back.
+Your voice never leaves this PC: no feature here sends a recording, and nothing on the PC
+transcribes in the cloud.
+
+Each of these but the update check is a **gate** on
+**Settings > Privacy > WHAT MAY LEAVE THIS PC**. A gate opens only by your own press — the setup's switch, or **Turn on** and its consent
+card — never from the settings file, and closes at once from the same tab. The card carries the
+provider's own sentence about your data, and your yes is recorded with the version of those
+words; when they change, Home asks you again.
 
 ![The consent card for text](../img/05-consent-cloud-text.png)
 
 ## Getting a free key
 
-**Groq first.** One Groq key unlocks the repair pass, punctuation, lookup, translation and, on
-a PC without an NVIDIA card, cloud transcription. Create it at
+**Groq first.** One Groq key unlocks the repair pass, punctuation, lookup and translation (it
+goes first for translation). Create it at
 [console.groq.com](https://console.groq.com) (free tier, no credit card).
 
-**Gemini** for translation (it goes first for it when you have both keys; Groq takes over when
-Gemini is busy or spent) and ask-the-screen, at
+**Gemini** for translation (with both keys Groq goes first, and Gemini answers when Groq
+cannot) and ask-the-screen, at
 [aistudio.google.com/apikey](https://aistudio.google.com/apikey) (free, no credit card).
 
 The wizard asks for both on its **Cloud keys** page ([chapter 2](02-first-run)). Afterwards:
@@ -47,7 +52,7 @@ empty field with **Save** and **Cancel**, Cancel keeps the saved key, and a new 
 provider refuses gives the saved one back. **Remove** deletes it. The sentence under each
 field:
 
-> This key is stored in Windows Credential Manager on this PC (Control Panel > Credential Manager > Windows Credentials > DeskIT/groq). DeskIT sends it as it is only to api.groq.com. While your settings sync to your account, a copy goes to your account too, locked with a key only your own PCs hold. It is never written to a file, a log or a report — see Settings > Privacy > EVERY CONNECTION for every request.
+> This key is stored in Windows Credential Manager on this PC (Control Panel > Credential Manager > Windows Credentials > DeskIT/groq). DeskIT sends it as it is only to api.groq.com. While your settings sync to your account, a copy goes to your account too, locked with a key only your own devices hold. It is never written to a file, a log or a report — see Settings > Privacy > EVERY CONNECTION for every request.
 
 [Chapter 4](04-privacy) shows how to check that sentence yourself in two minutes.
 

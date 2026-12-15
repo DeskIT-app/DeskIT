@@ -10,19 +10,17 @@ title: 1. Install
 password, and lands in `%LOCALAPPDATA%\Programs\DeskIT`. Windows may warn you once because the
 installer is not signed with a paid certificate; the code is open and every build is attested.
 
-## Three ways in, in the order to try them
+## Where to get it
 
-1. **The Microsoft Store** — coming in a later version. It is the door with no warning at all.
-2. **winget**, if you have it (Windows 11 has it built in). Open a terminal and run:
+**GitHub Releases.** Download `DeskIT-Setup-x.y.z.exe` from the
+[latest release](https://github.com/DeskIT-app/DeskIT/releases/latest). Beside it on the
+release page: the file's SHA-256, a VirusTotal link and the build attestation.
 
-   ```
-   winget install YoavShimron.DeskIT
-   ```
-
-   winget downloads the same installer and skips the SmartScreen download dialog.
-3. **GitHub Releases.** Download `DeskIT-Setup-x.y.z.exe` from the
-   [latest release](https://github.com/DeskIT-app/DeskIT/releases/latest). Beside it on the
-   release page: the file's SHA-256, a VirusTotal link and the build attestation.
+**The Microsoft Store.** [DeskIT App](https://apps.microsoft.com/detail/9PCJJQV52NVZ) — the same files as the release here, signed
+by Microsoft, so Windows shows no warning at all, and the Store keeps it updated. One
+difference: Windows keeps a Store app's files in a folder of its own and removes them with the
+app, so uninstalling the Store copy removes what it learned too, unless the sync with your
+account is on.
 
 ## "Windows protected your PC"
 
@@ -38,7 +36,7 @@ release, even signed ones.
 
 **Smart App Control.** On a PC where Smart App Control is on, Windows blocks the GitHub
 installer outright rather than warning. Smart App Control allows only signed or Store apps; the
-Store build (later) is the way, or Windows lets you turn Smart App Control off once.
+Store build is the way, or Windows lets you turn Smart App Control off once.
 
 ## What the installer does
 
@@ -48,7 +46,7 @@ Store build (later) is the way, or Windows lets you turn Smart App Control off o
   **Finish** with "Start DeskIT now" ticked. The app itself is English
   chrome with Hebrew text.
 - Downloads nothing itself: the big files DeskIT needs come down by themselves on the first
-  start, in the background — the same on every copy, from here, winget or the Microsoft Store.
+  start, in the background — the same on every copy, from here or the Microsoft Store.
   What each one is, its exact size and its licence: [below](#downloads).
 - Puts the program in `%LOCALAPPDATA%\Programs\DeskIT`, the downloads in
   `%LOCALAPPDATA%\DeskIT\models` and `\packs`, and a shortcut in the Start menu and on the
@@ -81,10 +79,10 @@ Settings > Screen) is not downloaded again.
 
 ## Updating
 
-DeskIT looks for a newer version once a week (one request to github.com, no identifier; the
-switch is under **Settings > Privacy**). When there is one, **Settings > General** shows it with
+DeskIT looks for a newer version once a week (a few requests to GitHub, no identifier; on by
+default, the switch is under **Settings > General**). When there is one, **Settings > General** shows it with
 a **Download and install** button; the download is checked against its SHA-256 before the
-installer runs. winget users can also run `winget upgrade YoavShimron.DeskIT`.
+installer runs.
 
 ## Uninstalling
 

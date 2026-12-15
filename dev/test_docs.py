@@ -182,6 +182,58 @@ def test_faq_has_no_owner_words():
                 assert word not in text, f"{lang}/{name} says {word!r}"
 
 
+#: Where a person is offered a road to the PC: the desk's screens, the
+#: wizard, the cards and the phone app, words and code alike.
+_SCREEN_FILES = ("dashboard.py", "deskweb.py", "firstrun.py", "settings.py")
+_SCREEN_TREES = (("web/src", (".ts", ".tsx")), ("android/app/src/main", (".kt", ".xml")))
+
+
+def _screens_naming_tailscale() -> list[str]:
+    paths = [REPO / name for name in _SCREEN_FILES]
+    paths += sorted(REPO.glob("desk_*.py")) + sorted(REPO.glob("*_card.py"))
+    for folder, suffixes in _SCREEN_TREES:
+        if (REPO / folder).exists():
+            paths += sorted(p for p in (REPO / folder).rglob("*") if p.suffix in suffixes)
+    return [str(p.relative_to(REPO)) for p in paths
+            if p.is_file() and "tailscale" in p.read_text("utf-8", errors="replace").lower()]
+
+
+def test_the_guide_names_no_tailscale_road():
+    """No guide page names Tailscale, or a ts.net address, while nothing a
+    person sees offers that road.
+
+    Until 1.0.7 the phone chapter told people to install Tailscale on both
+    devices, run `tailscale serve` and paste a link. The phone now joins
+    the account and finds its PC by itself (PHONE_LINK_PLAN.md stages 1-3),
+    and no screen hands out a link to paste. What the code still keeps of
+    the old road (the phone's pasted line beside the door, Link.Pasted, and
+    the loopback door `tailscale serve` used to front) serves only a phone
+    set up before, until stage 6 takes it out. A guide page that names
+    Tailscale sends a new person down a road no screen offers. The
+    privacy policy and the terms are read too: they make promises about the
+    same road.
+
+    The test cannot tell a screen's words from a comment in the same file,
+    so it does not try. Any mention in a screen's file fails it, comment or
+    not, and the failure names the file: reword the comment, or, if a
+    Tailscale road really comes back as something a person is offered,
+    change this test together with the guide. The first version stepped
+    aside quietly whenever a screen's file named Tailscale, so one comment
+    would have switched it off without a word (a review, 2026-11-28)."""
+    offered = _screens_naming_tailscale()
+    assert not offered, (
+        f"a screen's file names Tailscale: {', '.join(offered)}. Reword it if it is a "
+        "comment; if a person is offered that road again, change this test with the guide")
+    pages = {f"{lang}/{name}": text for lang in ("he", "en")
+             for name, text in _pages(lang).items()}
+    for name in ("privacy.md", "terms.md"):
+        pages[name] = (DOCS / name).read_text("utf-8")
+    for where, text in pages.items():
+        low = text.lower()
+        for word in ("tailscale", "ts.net"):
+            assert word not in low, f"{where} names {word!r}, a road no screen offers"
+
+
 def test_guide_uses_screen_names():
     """Every "Settings > X" and "Dashboard > X" a page names is a tab or a
     place the app draws (settings.TABS, dashboard.NAV), and the block
@@ -222,6 +274,114 @@ def test_guide_uses_screen_names():
                 assert m.group(1) in places, f"{lang}/{name}: Dashboard > {m.group(1)}"
             for m in re.finditer(r"\*\*([A-Z]{4,}(?: [A-Z]+)+)\*\*", text):
                 assert m.group(1) in blocks, f"{lang}/{name}: block {m.group(1)!r}"
+
+
+def test_the_pages_say_what_really_leaves():
+    """The promises the security audit of 2026-12-05 found the code does
+    not keep (P1, P4, P5, P9, P10, P12), held gone, and the facts that
+    replaced them held there: DeskIT needs an account and keeps one
+    connection open; the sync is on from the sign-in; the downloads and the
+    update check go out by themselves; a cloud key's locked copy goes to
+    the account; nothing on the server is deleted on a schedule; the
+    phone's backup names Gemini's free-tier terms."""
+    def text(rel: str) -> str:
+        return " ".join((REPO / rel).read_text("utf-8").split())
+
+    gone = {
+        "docs/privacy.md": ("Voluntary:", "Off until asked once", "idle anonymous accounts 12 months",
+                            "monthly backup 3 months", "<the Gemini unpaid-tier",
+                            "is sent to that one provider only", "keep_audio = 20",
+                            "dictation is unaffected", "Settings > Your data",
+                            # sync.STEERS: 1.0.11 still pushes them (#87)
+                            "which stay on each PC"),
+        "docs/terms.md": ("the optional account", "checkbox", "Never shown to a user who stays local",
+                          "keeps working locally either way"),
+        "README.md": ("with your tick", "Voice and text stay on the PC"),
+        "NETWORK.md": ("the optional account", "step itself is the consent", "(asked once)"),
+        "docs/en/10-faq.md": ("Nothing — not even the update check", "the download asks first",
+                              "They go only to api.groq.com"),
+        "docs/he/10-faq.md": ("כלום — אפילו לא בדיקת העדכונים", "ההורדה שואלת", "הם הולכים רק"),
+        "docs/en/04-privacy.md": ("optional account", '"never leaves your PC to us"'),
+        "docs/he/04-privacy.md": ("האופציונלי", "ואף פעם לא נשלח למפתח התוכנה"),
+        "docs/en/05-cloud.md": ("one request to api.github.com", "Nothing is sent until you press"),
+        "docs/strings/retention.md": ("Nothing on any server",),
+    }
+    for rel, phrases in gone.items():
+        page = text(rel)
+        for phrase in phrases:
+            assert phrase not in page, f"{rel} still says {phrase!r}"
+    there = {
+        "docs/privacy.md": ("DeskIT needs an account to dictate", "one connection to that server stays open",
+                            "user agent", "Hugging Face", "files.pythonhosted.org", "On by default",
+                            "people at Google may review it", "Nothing on the server is deleted on a schedule",
+                            "the length of the dictation", "a copy goes to your account too",
+                            "corpus_keep", "the server can read them",
+                            "a copy from 1.0.11 on never takes them from the account"),
+        "docs/terms.md": ("Today DeskIT needs a signed-in account to dictate",),
+        "packaging/store/justification.md": ("The app needs a DeskIT account",
+                                             "downloads the speech model (Hugging Face)"),
+        "README.md": ("DeskIT needs an account", "Hugging Face", "דסק-איט צריך חשבון"),
+        "docs/en/06-phone.md": ("people at Google may review it",),
+        "docs/he/06-phone.md": ("ואנשים בגוגל עשויים לעבור עליה",),
+        "docs/en/10-faq.md": ("DeskIT needs an account",),
+        "docs/he/10-faq.md": ("דסק-איט צריך חשבון",),
+    }
+    for rel, phrases in there.items():
+        page = text(rel)
+        for phrase in phrases:
+            assert phrase in page, f"{rel} does not say {phrase!r}"
+
+
+def test_the_site_carries_a_content_policy():
+    """GitHub Pages sends no header but HSTS, so the site's content policy
+    is a meta tag in the layout and in keyboard.html (security audit
+    2026-12-05, B2): no script from anywhere, and every image, style and
+    font from the site itself (plus site.css's data: grain). It holds only
+    while the pages load nothing else, so this walks them: no script,
+    frame, object, embed or form in any page, and every src, every <link>
+    and every url() in a stylesheet is the site's own or data:."""
+    base = ("default-src 'none'; img-src 'self' data:; style-src 'self'{}; "
+            "font-src 'self'; base-uri 'none'; form-action 'none'")
+    # keyboard.html draws itself from one <style> block of its own: inline
+    # styles there, and nowhere else (they can style, never run)
+    want = {"_layouts/default.html": base.format(""),
+            "keyboard.html": base.format(" 'unsafe-inline'")}
+    heads = {name: (DOCS / name).read_text("utf-8") for name in want}
+    for name, text in heads.items():
+        policies = re.findall(r'<meta http-equiv="Content-Security-Policy" content="([^"]*)">', text)
+        assert policies == [want[name]], (name, policies)
+        assert '<meta name="referrer" content="no-referrer">' in text, name
+        head = text.split("</head>")[0]
+        meta = head.index("Content-Security-Policy")
+        for tag in ("<link", "<style", "<script"):
+            assert tag not in head[:meta], f"{name}: {tag} before the policy"
+    pages = dict(heads)
+    for path in sorted(DOCS.rglob("*")):
+        rel = path.relative_to(DOCS).as_posix()
+        if path.suffix in (".md", ".html", ".css") and not rel.startswith(("distplan/", "strings/")):
+            pages[rel] = path.read_text("utf-8")
+    foreign = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.I)
+    for rel, text in pages.items():
+        low = text.lower()
+        for tag in ("<script", "<iframe", "<object", "<embed", "<form", "<base", "<meta http-equiv=\"refresh"):
+            assert tag not in low, f"{rel} has {tag}"
+        for src in re.findall(r'\ssrc="([^"]*)"', text):
+            assert not foreign.match(src.strip()), f"{rel}: src {src}"
+        for link in re.findall(r"<link\b[^>]*>", text):
+            href = re.search(r'href="([^"]*)"', link)
+            assert href and not foreign.match(href.group(1).strip()), f"{rel}: {link}"
+        for url in re.findall(r"url\(\s*['\"]?([^'\")]*)", text):
+            url = url.strip()
+            assert url.startswith(("data:", "#")) or not foreign.match(url), f"{rel}: url({url})"
+        for img in re.findall(r"!\[[^\]]*\]\(([^)\s]*)", text):
+            assert not foreign.match(img), f"{rel}: image {img}"
+        if rel != "keyboard.html" and rel.endswith((".md", ".html")):
+            # the layout's policy has no 'unsafe-inline': a style attribute,
+            # a <style> block or an aligned table column (kramdown writes
+            # style="text-align") would be dropped by the browser
+            assert "<style" not in low and " style=" not in low, f"{rel} styles inline"
+            aligned = re.search(r"^\s*\|?(\s*:?-+:?\s*\|)*\s*:-+|-+:\s*\|", text, re.M)
+            assert not aligned, f"{rel} aligns a table column"
 
 
 if __name__ == "__main__":

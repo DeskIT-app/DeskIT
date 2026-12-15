@@ -1,0 +1,55 @@
+# Dependabot version updates (security audit 2026-12-05, C9/D6/D8): the
+# pinned action SHAs, the two web desks' npm locks and the keyboard's Gradle
+# plugins never moved by themselves. Every ecosystem waits a week after a
+# release before proposing it (the cooldown: a poisoned version is usually
+# caught and pulled inside days), groups its updates into one pull request a
+# week, and leaves major versions to a person. The shipped Python set is NOT
+# here: Dependabot cannot read requirements.lock or packs.lock, which is what
+# .github/workflows/dependency-audit.yml is for.
+version: 2
+
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    open-pull-requests-limit: 2
+
+  - package-ecosystem: "npm"
+    directories: ["/web", "/dev/master/web"]
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    cooldown:
+      default-days: 7
+    groups:
+      npm:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    open-pull-requests-limit: 2
+
+  - package-ecosystem: "gradle"
+    directory: "/android"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    cooldown:
+      default-days: 7
+    groups:
+      gradle:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    open-pull-requests-limit: 1

@@ -90,6 +90,18 @@ SKIPPED = "skipped.json"     # sentences he said he would never say
 TEXTS = "texts"              # the folder of prose, under corpus\\read
 WRITTEN = "written"          # what the model wrote: written-<stamp>.txt
 TEXT_SUFFIXES = (".txt", ".md")
+#: What a sentence's id and a kept reading's name may look like. Both
+#: come over the control pipe and both end up in a file name under
+#: corpus\read (2026-12-05 audit W5): an id of `..\x` wrote the
+#: recording outside it, and a name of `C:x.wav` dropped the folder
+#: altogether. The desk sent short hex keys and keep()'s own stamps.
+ID_SHAPE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+NAME_SHAPE = re.compile(r"[A-Za-z0-9_-]{1,64}\.wav")
+
+
+def valid_id(ident) -> bool:
+    """Is `ident` a sentence id this folder may name a file after?"""
+    return isinstance(ident, str) and ID_SHAPE.fullmatch(ident) is not None
 # A sentence worth reading: one breath. Shorter is a fragment ("סבבה."),
 # longer is a paragraph he will stumble in.
 MIN_WORDS, MAX_WORDS = 5, 22
@@ -523,6 +535,8 @@ class Reading:
 
     def arm(self, ident: str, text: str, hwnd: int = 0) -> dict:
         ident, text = str(ident or "").strip(), " ".join(str(text or "").split())
+        if ident and not valid_id(ident):
+            raise ValueError("a sentence id is letters, digits, _ and - only")
         with self._lock:
             if self._armed and self._armed["id"] != ident:
                 self._drop_locked()
@@ -558,6 +572,8 @@ class Reading:
               text: str) -> dict | None:
         """The transcript of a reading is back. The audio waits in the
         folder as a pending file until keep() or drop() decides."""
+        if not valid_id(ident):
+            return None
         with self._lock:
             if not self._armed or self._armed["id"] != ident:
                 return None
@@ -628,9 +644,14 @@ class Reading:
     def forget(self, name: str) -> bool:
         """A kept reading he takes back — the wav and its sidecar, by the
         name keep() answered with, and only a file of this folder."""
-        if not name or "/" in name or "\\" in name or not name.endswith(".wav"):
+        if not isinstance(name, str) or NAME_SHAPE.fullmatch(name) is None:
             return False
         wav = self.root / name
+        try:
+            if wav.resolve().parent != self.root.resolve():
+                return False
+        except OSError:
+            return False
         if not wav.exists() or wav.name.startswith(PENDING):
             return False
         for path in (wav, wav.with_suffix(".json")):

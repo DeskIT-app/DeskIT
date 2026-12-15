@@ -152,9 +152,13 @@ $script:Target = $Fallback
 #   tools for the whole run and WIDENS whatever --allowedTools says: measured
 #   the same day, a probe command with that frontmatter ran `git status`, wrote
 #   a file and ran curl under dontAsk with --allowedTools naming none of them.
-#   The frontmatter stays, for the desktop routine that types /weekly-reports;
-#   this script has the run read the file instead, so the lists below are the
-#   whole of what it may do.
+#   This script has the run read the file instead, so the lists below are the
+#   whole of what it may do. And since 2026-12-05 (audit L4) the frontmatter
+#   pre-approves only Read, Glob, Grep and AskUserQuestion: a person or a
+#   desktop routine that types /weekly-reports is ASKED before every Bash,
+#   Write and Edit, because the reports it reads carry other people's words
+#   (a screenshot of a web page, a stranger's report) and this script's env
+#   scrub and deny lists do not reach that path.
 # - Two parts, because a session that has read a stranger's words must not be
 #   one that can edit code, while the owner's answered builds need exactly
 #   that. The owner's part may edit the repo (never .git, .github, .claude, this

@@ -7,34 +7,38 @@ title: 5. תכונות ענן
 # 5. תכונות ענן
 
 **בשני משפטים.** הכול עובד בלי ענן; תכונות הענן הן תוספות שרצות תחת מפתח חינמי *שלך* מ־Groq
-או מגוגל, וכל אחת שואלת אותך פעם אחת, בכרטיס שאומר בדיוק מה יוצא. שום דבר לא נשלח עד
-שלוחצים **הפעל** בכרטיס הזה.
+או מגוגל, ושום דבר לא נשלח עד שאתה מדליק אותן בעצמך: במתג של ספק בעמוד **Cloud keys** של
+ההתקנה, שאומר לידו מה יוצא ומה הספק אומר, או ב־**Turn on** ב־**Settings > Privacy**, שמראה
+קודם את כרטיס ההסכמה. לחיצה על מקש אף פעם לא מדליקה אחת מהן.
 
 ## מה כל תכונה שולחת
 
 | תכונה | מה יוצא מהמחשב | לאן |
 |---|---|---|
-| תיקון מילים שנשמעו לא נכון (מעבר התיקון) | הטקסט של מה שהרגע אמרת — בזמן שאתה מחזיק את המקש, קטעים ממנו נשלחים עוד לפני השחרור (מתגלגל); עד 60 זוגות מילים שלמד ומופיעים בטקסט | Groq, תחת מפתח ה־Groq שלך (או גוגל תחת מפתח ה־Gemini שלך) |
+| תיקון מילים שנשמעו לא נכון (מעבר התיקון) | כלום: הוא כבוי אלא אם הדלקת אותו (**Settings > Dictation**, *Fix misheard words with a model*). כשהוא דולק, הטקסט של מה שהרגע אמרת ועד 60 זוגות מילים שלמד ומופיעים בו | Groq, תחת מפתח ה־Groq שלך (או גוגל תחת מפתח ה־Gemini שלך) |
 | פיסוק, תרגום, חיפוש | הטקסט או הבחירה | אותו דבר |
-| מעבר הענן של הקריאה השנייה | הטקסט | אותו דבר |
-| תמלול בענן (מחשבים בלי כרטיס אנבידיה) | ההקלטה של מה שאמרת, WAV ב־16 קילוהרץ, עד 20 מגה לבקשה | Groq או גוגל, תחת המפתח שלך |
+| מעבר הענן של הקריאה השנייה | כל הכתבה שהודבקה, פעם נוספת, ברקע (הקריאה השנייה דולקת מראש) | אותו דבר |
+| הכרטיס "Claude finished", אם חיברת את Claude Code | ההתחלה והסוף של ההודעה ש־Claude Code סיים בה (עד 5,000 תווים), כדי שהכרטיס יגיד אותה במשפט אחד; לא נשמר | Groq בלבד |
 | שאלה על המסך | JPEG של האזור שבחרת (הצלע הארוכה עד 1344 פיקסלים), השאלה שלך, שאלות ותשובות קודמות באותו כרטיס | Groq או גוגל, תחת המפתח שלך |
-| בדיקת עדכונים שבועית | שום דבר עליך: בקשה אחת ל־api.github.com | GitHub |
+| בדיקת עדכונים שבועית (דולקת מראש) | שום דבר עליך: כמה בקשות בשבוע ל־api.github.com, ל־github.com ולשרת ההורדות שלו | GitHub |
 
-כל אחת מאלה היא **שער** ב־**Settings > Privacy > WHAT MAY LEAVE THIS PC**. שער נפתח רק דרך
-כרטיס ההסכמה שלו — אף פעם לא מקובץ ההגדרות — ונסגר מיד מאותה לשונית. הכרטיס נושא את המשפט
-של הספק עצמו על הנתונים שלך ואת גרסת התנאים; כשהספק משנה את התנאים, הכרטיס חוזר.
+הקול שלך לא יוצא מהמחשב: אף תכונה כאן לא שולחת הקלטה, ושום דבר במחשב לא מתמלל בענן.
+
+כל אחת מאלה, חוץ מבדיקת העדכונים, היא **שער** ב־**Settings > Privacy > WHAT MAY LEAVE THIS PC**.
+שער נפתח רק בלחיצה שלך — המתג בהתקנה, או **Turn on** וכרטיס ההסכמה שלו — אף פעם לא מקובץ
+ההגדרות, ונסגר מיד מאותה לשונית. הכרטיס נושא את המשפט של הספק עצמו על הנתונים שלך, וההסכמה
+שלך נרשמת עם הגרסה של המילים האלה; כשהן משתנות, Home שואל אותך שוב.
 
 ![כרטיס ההסכמה לטקסט](../img/05-consent-cloud-text.png)
 
 ## להשיג מפתח חינמי
 
-**Groq קודם.** מפתח Groq אחד פותח את מעבר התיקון, הפיסוק, החיפוש, התרגום, ובמחשב בלי
-כרטיס אנבידיה — תמלול בענן. יוצרים אותו ב־[console.groq.com](https://console.groq.com)
+**Groq קודם.** מפתח Groq אחד פותח את מעבר התיקון, הפיסוק, החיפוש והתרגום (בתרגום הוא
+הראשון בתור). יוצרים אותו ב־[console.groq.com](https://console.groq.com)
 (מסלול חינמי, בלי כרטיס אשראי).
 
-**Gemini** לתרגום (כשיש את שני המפתחות הוא הראשון בתור; Groq נכנס כשהוא עמוס או שנגמרה
-לו המכסה) ולשאלה על המסך, ב־[aistudio.google.com/apikey](https://aistudio.google.com/apikey)
+**Gemini** לתרגום (כשיש את שני המפתחות Groq הראשון בתור, ו־Gemini עונה כש־Groq לא
+עונה) ולשאלה על המסך, ב־[aistudio.google.com/apikey](https://aistudio.google.com/apikey)
 (חינם, בלי כרטיס אשראי).
 
 האשף מבקש את שניהם בדף **מפתחות ענן** שלו ([פרק 2](02-first-run)). אחר כך:
@@ -44,7 +48,7 @@ title: 5. תכונות ענן
 משאיר את המפתח השמור, ומפתח חדש שהספק דוחה מחזיר את השמור. **Remove** מוחק אותו. המשפט
 מתחת לכל שדה:
 
-> This key is stored in Windows Credential Manager on this PC (Control Panel > Credential Manager > Windows Credentials > DeskIT/groq). DeskIT sends it as it is only to api.groq.com. While your settings sync to your account, a copy goes to your account too, locked with a key only your own PCs hold. It is never written to a file, a log or a report — see Settings > Privacy > EVERY CONNECTION for every request.
+> This key is stored in Windows Credential Manager on this PC (Control Panel > Credential Manager > Windows Credentials > DeskIT/groq). DeskIT sends it as it is only to api.groq.com. While your settings sync to your account, a copy goes to your account too, locked with a key only your own devices hold. It is never written to a file, a log or a report — see Settings > Privacy > EVERY CONNECTION for every request.
 
 [פרק 4](04-privacy) מראה איך לבדוק את המשפט הזה בעצמך בשתי דקות.
 

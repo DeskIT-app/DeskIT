@@ -21,22 +21,37 @@ line here fails the build.
 | Host | Purpose words | Why | Sends a secret? | Gate |
 |---|---|---|---|---|
 | `127.0.0.1` | `ollama`, `notify`, `room` | Ollama on this PC; the app's own phone listener (the Claude Code hook knocks on it); `room` is the app asking Ollama which models it holds and unloading them while a game needs the graphics card — and while it does, every other request to Ollama is refused before a socket | the phone token, to our own listener only | none — loopback is the one host allowed in Offline mode |
-| `generativelanguage.googleapis.com` | `polish`, `punctuate`, `translate`, `lookup`, `review`, `study`, `reading`, `transcribe`, `ask-screen`, `key-test`, `catalog` | Gemini, with your own key | your Gemini key, in the `x-goog-api-key` header, to this host only | cloud text / cloud audio / cloud screenshots consent |
+| `generativelanguage.googleapis.com` | `polish`, `punctuate`, `translate`, `lookup`, `review`, `study`, `reading`, `ask-screen`, `key-test`, `catalog` | Gemini, with your own key | your Gemini key, in the `x-goog-api-key` header, to this host only | cloud text / cloud screenshots consent |
 | `api.groq.com` | the same words, and `summary` — the one sentence a "Claude finished" card says instead of the message's first lines (the head and the tail of the message Claude ended with; Groq only, never Gemini) | Groq, with your own key | your Groq key, as a bearer, to this host only | the same consents (`summary` under cloud text) |
-| `huggingface.co` | `model-download` | a model whose entry in the app's models.lock names its Hugging Face repository at a pinned commit — none since the `models-1` release, where every model comes from DeskIT's own release (the GitHub rows below); kept so an entry may still point there | never — the repositories need no token and the app has none | the download step itself is the consent |
+| `huggingface.co` | `model-download` | a model whose entry in the app's models.lock names its Hugging Face repository at a pinned commit — none since the `models-1` release, where every model comes from DeskIT's own release (the GitHub rows below); kept so an entry may still point there | never — the repositories need no token and the app has none | none: an installed copy downloads it by itself, in the background, on its first start (the guide's install chapter lists each part, its size and its licence) |
 | `cdn-lfs.huggingface.co`, `cas-bridge.xethub.hf.co`, and any host under `.huggingface.co` or `.hf.co` | `model-download` | where huggingface.co redirects a model file to; the CDN hostname changes by region and year (`us.aws.cdn.hf.co` on 2026-09-17) | never | the same |
 | `pypi.org` | `pack-install` | the lock tool's metadata look-up (the owner's checkout only) | never | — |
-| `files.pythonhosted.org` | `pack-install` | the GPU pack (NVIDIA's cuBLAS, cuDNN, NVRTC) and the skin pack (skia-python), each wheel pinned by hash; pip then installs them with no network | never | the pack step itself is the consent |
-| `api.github.com` | `update-check` | the weekly look at GitHub Releases for `latest.json` — no identifier of any kind | never | the update-check switch (asked once) |
-| `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com` | `update-check`, `update-download`, `model-download` | the release page and the installer file it links to, verified by SHA-256 before it is run; and the speech models, once each, from DeskIT's own release `models-1` — every file named in the app's models.lock by its URL, size and SHA-256, and none of them used before all of its files match | never | the same, and your click on Download; for a model, the first-run download itself |
-| `eogvmcbwfthxedcltyrs.supabase.co` — the one project named in `sb.py` (`net.SUPABASE_HOST`; Frankfurt) | `account`, `sync`, `history`, `report` | the optional account: sign-in (anonymous, or Google through Supabase's own flow), your learned words and changed settings, what you said and your cloud keys — those two sealed under your account's own key before they leave (`vault.py`; the server carries only sealed text, a public key and a wrapped key, never the key itself), the problem reports you chose to send; and, while you are signed in with a sync on, one open websocket on your account's own topic (`sync`, status 101 on the row that opened it, a `closed` row with the bytes when it went) that carries only "a store changed on another PC — go and pull" | your account's session token as a bearer, to this host only; the project's PUBLISHABLE key in the `apikey` header (public, opens nothing); never a Groq or Google key in a header — they travel only inside the `vault` rows, sealed | the account consent, then one consent per sync; the reports consent |
+| `files.pythonhosted.org` | `pack-install` | the Recording pack (PyAV, for screen recording, the camera and the phone's audio), on an NVIDIA card the GPU pack (NVIDIA's cuBLAS, cuDNN, NVRTC), and the skin pack (skia-python), each wheel pinned by hash; pip then installs them with no network | never | none: downloaded by itself on the first start, like the model |
+| `api.github.com` | `update-check` | the weekly look at GitHub Releases for `latest.json` — no identifier of any kind; one look is a few requests, here and to the two rows below | never | the update-check switch: on by default, shown on the setup's Extras page before the first look |
+| `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com` | `update-check`, `update-download`, `model-download` | the release page and the installer file it links to, verified by SHA-256 before it is run; and the speech models, once each, from DeskIT's own release `models-1` — every file named in the app's models.lock by its URL, size and SHA-256, and none of them used before all of its files match | never | the same, and your click on Download; for a model, none: an installed copy downloads it by itself, in the background, on its first start |
+| `eogvmcbwfthxedcltyrs.supabase.co` — the one project named in `sb.py` (`net.SUPABASE_HOST`; Frankfurt) | `account`, `sync`, `history`, `report`, `link` | the account, which DeskIT needs before it dictates: sign-in (anonymous, or Google through Supabase's own flow), each device's row (its name, its versions and the id of its session; its certificate and addresses only sealed, `vault.py`), your learned words and changed settings, what you said and your cloud keys — those two sealed under your account's own key before they leave (`vault.py`; the server carries only sealed text, a public key and a wrapped key, never the key itself), the problem reports you chose to send; and, while you are signed in, whatever your syncs say, one open websocket on your account's own topic (`account`, status 101 on the row that opened it, a `closed` row with the bytes when it went) that carries that something changed, which device changed it and, while a device asks to join, that device's name and code. `link` is the relay for a phone away from home (`relay.py`): the phone's recording comes in on that same websocket, and this PC's answer — that it is there, and the text — goes out as a broadcast on the same topic, each piece sealed under your account's own key with the request, the sending device and the receiving device bound into the seal, so the server carries only sealed bytes and their sizes | your account's session token as a bearer, to this host only; the project's PUBLISHABLE key in the `apikey` header (public, opens nothing); never a Groq or Google key in a header — they travel only inside the `vault` rows, sealed | the account consent, then one consent per sync; the reports consent; `link` is the account consent and the switch on Settings > Phone, **Also from outside home** |
 
 The Supabase host is a single value, never a suffix rule: a suffix would
 admit any project on that domain. The schema of that project is
 published in `supabase/migrations/` and has no column that holds a key
 the server can read: your cloud keys reach it only inside the `vault`
-rows, locked with a key only your own PCs hold, and only while your
+rows, locked with a key only your own devices hold, and only while your
 settings sync to your account.
+
+## What can come in
+
+One thing listens beyond this PC's own loopback, and only once a phone has
+joined your account and you said yes to it on this PC: the phone's door at
+home, a TLS port (`server.phone_port`, 8766 unless that is taken) on every
+network this PC is on. It takes only a certificate listed, sealed, in your
+own account; anything else is dropped in the handshake, before a byte of
+what it says is read. A dropped peer is a `dropped` row, and a phone's
+connection one row with the phone's name, the purpose word `phone` and the
+bytes, never what was said. It is inbound and local, so Offline mode does
+not stop it; the switch on Settings > Phone does, and so does withdrawing the
+account's consent, because the door hears a Forget through your account.
+Without a phone in your account nothing listens but the loopback door, and with
+the switch off that door answers only Claude's hook.
 
 ## The desk's web window (WebView2) — outside `net.py`
 
@@ -85,8 +100,12 @@ measured:
 
 - Anything at all while Offline mode is on, except to `127.0.0.1` (the
   web window's switches above are on whether or not Offline mode is).
-- A transcript, a recording or a screenshot to any host without the
-  consent row for that kind.
+- A transcript or a screenshot to any host without the consent row for
+  that kind.
+- A recording, to any host, except one you tick yourself on a problem
+  report's preview (purpose `report`). Nothing on this PC transcribes in
+  the cloud since 2026-11-27, and net.py has no purpose that would carry
+  a recording to a provider.
 - A key, as it is, to any host but the one provider that issued it. Your
   account gets only the locked copy the settings sync carries.
 - A key in a URL: any query parameter named like one (`key`, `token`,
@@ -99,7 +118,9 @@ measured:
    screen, or read `logs\network.log`.
 2. Dictate, translate, look something up. Every row names its host and
    purpose. With no cloud consent granted, the only rows are
-   `127.0.0.1`.
+   `127.0.0.1` and the account's host: the account itself, and
+   the syncs while they are on (what you said, after each
+   dictation).
 3. Put a firewall rule on `deskit` if you like: the list above is the
    whole allowlist.
 4. The web window's processes are `msedgewebview2.exe`, shared with

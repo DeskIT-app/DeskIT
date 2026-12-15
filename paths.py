@@ -177,6 +177,11 @@ REVIEW_FILE = _rel("REVIEW_FILE")
 PROBLEMS_FILE = _rel("PROBLEMS_FILE")
 PROBLEMS_DIR = _rel("PROBLEMS_DIR")
 OUTBOX_DIR = _rel("OUTBOX_DIR")
+#: Inside the outbox: the reports of an account that has left this PC, one
+#: folder per account (sb._reports_wait). A name and not a store: the two
+#: modules that read the outbox both have to know it, because a report gone
+#: from the top of it otherwise reads as sent (problems.sync_outbox).
+OUTBOX_WAITING = "waiting"
 QUESTIONS_FILE = _rel("QUESTIONS_FILE")
 NOTIFY_FILE = _rel("NOTIFY_FILE")
 LOOKUP_CACHE = _rel("LOOKUP_CACHE")
@@ -231,6 +236,12 @@ MODELS_LOCK = APP_DIR / "models.lock"
 #: version, file, PyPI URL, size, SHA-256, licence links. `packs.py
 #: --lock` writes it from the owner's venv; packs.py reads it.
 PACKS_LOCK = APP_DIR / "packs.lock"
+#: The phone keyboard this build was released with (12.8, 12.9): the APK's
+#: asset name, versionCode and SHA-256, written by release.yml from the
+#: signing job before the manifest; read by server.api_version. Absent in a
+#: checkout and in a build without a keyboard — then the phone is sent to
+#: the latest release's page, never to a file that may not exist.
+KEYBOARD_FILE = APP_DIR / "keyboard.json"
 
 #: Read-only assets that stay with the code in every layout.
 FONTS_DIR = APP_DIR / "fonts"
@@ -252,11 +263,6 @@ DEV_SUFFIX: str = ".dev" if DEVELOPER else ".test" if STRANGER else ""
 #: What the window titles, the dot tooltip and the dashboard bar append.
 #: Nothing for the stranger's copy: the stranger sees no tag.
 DEV_TAG: str = "Dev" if DEVELOPER else ""
-
-#: The port the phone endpoint tries first; the release keeps the number
-#: the phone app has always known, the checkout sits one above it, the
-#: stranger's copy one above that — the three may all be listening.
-DEFAULT_PORT: int = 8757 if DEVELOPER else 8758 if STRANGER else 8756
 
 def _package_family() -> str:
     """The MSIX package family this process runs inside — the Store copy
@@ -446,6 +452,72 @@ def resolve_folder(folder: str | os.PathLike) -> Path:
     if not path.is_absolute():
         path = DATA_DIR / path
     return path
+
+
+def _windows_folder(call: str, fallback: str) -> Path:
+    """GetSystemDirectoryW / GetWindowsDirectoryW, through a private
+    ``WinDLL`` (argtypes on ``ctypes.windll`` leak into every module), with
+    the environment only when the call fails."""
+    try:
+        import ctypes
+
+        buf = ctypes.create_unicode_buffer(520)
+        n = getattr(ctypes.WinDLL("kernel32"), call)(buf, len(buf))
+        if 0 < n < len(buf):
+            return Path(buf.value[:n])
+    except Exception:                                      # noqa: BLE001
+        pass
+    root = os.environ.get("SystemRoot") or os.environ.get("windir") or r"C:\Windows"
+    return Path(root) / fallback if fallback else Path(root)
+
+
+def system_tool(*parts: str) -> str:
+    """The full path of a program Windows keeps in System32 —
+    ``system_tool("powercfg.exe")``,
+    ``system_tool("WindowsPowerShell", "v1.0", "powershell.exe")``.
+
+    Never a bare name (2026-12-05 audit, W4): CreateProcess looks for a
+    bare name in the folder of the exe that runs us (``python\\`` beside
+    ``app\\`` on an installed copy) and in the CURRENT DIRECTORY before it
+    reaches System32, so a ``powershell.exe`` in either would run as this
+    user instead of Windows' own."""
+    return str(_windows_folder("GetSystemDirectoryW", "System32").joinpath(*parts))
+
+
+def windows_tool(name: str) -> str:
+    """The full path of a program in the Windows folder itself
+    (``explorer.exe``), for the same reason as ``system_tool``."""
+    return str(_windows_folder("GetWindowsDirectoryW", "").joinpath(name))
+
+
+def powershell() -> str:
+    """Windows PowerShell 5.1 by full path (the WinRT projection lives
+    there; pwsh 7 has none)."""
+    return system_tool("WindowsPowerShell", "v1.0", "powershell.exe")
+
+
+#: Where NVIDIA's driver puts nvidia-smi: System32 since the R418-era
+#: DCH drivers (this PC, 2026-12-05), the NVSMI folder before them.
+NVSMI_FOLDER = (r"NVIDIA Corporation", "NVSMI")
+
+
+def nvidia_smi() -> str:
+    """nvidia-smi by full path: System32 first, then the old NVSMI folder
+    under Program Files. When neither holds it, the System32 path anyway —
+    running it raises FileNotFoundError, which every caller already reads
+    as "no NVIDIA card" — and never the bare name, whose search would
+    reach ``PATH``, which the GPU pack prepends with a folder of its own
+    (packs.activate)."""
+    first = system_tool("nvidia-smi.exe")
+    if os.path.isfile(first):
+        return first
+    for env in ("ProgramW6432", "ProgramFiles"):
+        base = os.environ.get(env)
+        if base:
+            old = os.path.join(base, *NVSMI_FOLDER, "nvidia-smi.exe")
+            if os.path.isfile(old):
+                return old
+    return first
 
 
 def describe() -> str:

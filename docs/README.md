@@ -26,13 +26,20 @@ sentence is the app's, no owner words, every screen name is real).
 
 ## Pictures still to take (chapter 14.2)
 
+All twenty-two in `img/` were retaken on 2026-11-29 from the released 1.0.8
+(tag `v1.0.8`, the app's B+ look), on the hidden desktop, muted, from a scratch
+`DESKIT_HOME` with invented content; the desk pictures are the web desk. The
+site itself wears the same look since that day: `_layouts/default.html` and
+`assets/site.css` carry `web/src/bplus.css`'s tokens, as `keyboard.html` does.
+The history of the first set follows.
+
 Taken on the hidden desktop, 2026-09-18 (the account page 2026-09-20): the eight wizard pages
 (`02-*.png`), the ask card's three-button state
-(`07-ollama-three-buttons.png`), and the twelve screens of the app itself
+(`07-ollama-three-buttons.png`), and the eleven screens of the app itself
 — the dot's colours, the hint card, the shelf, Corrections, the offline
 switch with its refused row, YOUR CLOUD KEYS, the consent card, Settings >
-Phone / Screen, the picker, the ask card, the report box (`03-*`, `04-offline-
-refused-row`, `05-*`, `06-settings-phone`, `07-*`, `09-report-card`) — every
+Screen, the picker, the ask card, the report box (`03-*`, `04-offline-
+refused-row`, `05-*`, `07-*`, `09-report-card`) — every
 one from a temporary `DESKIT_HOME` with invented content: no transcript,
 no vocabulary and no key of anyone's. The shelf and the move frame
 (`03-shelf`, `03-move`, 2026-09-21) are their own painters on a drawn

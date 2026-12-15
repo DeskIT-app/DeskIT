@@ -840,8 +840,13 @@ class OllamaVision:
             ],
         }
         started = time.monotonic()
-        net.post_json(f"{self._url}/api/chat", "ollama", payload,
-                      timeout_s=self._timeout)
+        status, _headers, _body = net.post_json(
+            f"{self._url}/api/chat", "ollama", payload,
+            timeout_s=self._timeout)
+        if not 200 <= int(status or 0) < 300:
+            # an Ollama without the model answers 404: nothing was loaded,
+            # and the log must not say it was (2026-11-28 review)
+            raise RuntimeError(f"HTTP {status}")
         return time.monotonic() - started
 
 
@@ -1171,8 +1176,23 @@ class Chain:
 
 # -------------------------------------------------------------------- TTS
 
-_TTS_PS = r"""param($out, $voice, $textfile)
-$ErrorActionPreference = 'Stop'
+# NO SCRIPT ON DISK, AND NOTHING SAID IN THE CODE (2026-12-05 audit, W2).
+# Until then this was written as speak.ps1 into a mkdtemp folder and run
+# with -ExecutionPolicy Bypass -File, written only when it did not exist
+# yet. Python 3.11's mkdtemp gives the folder the temp folder's INHERITED
+# ACL (the CVE-2024-4030 class), and on the owner's PC that grants Modify
+# to a sandbox group and one more SID: anyone in them could plant or edit
+# speak.ps1 and have it run as him on the next spoken answer, and read
+# every answer in the a<N>.txt beside it. Now the script travels as
+# -EncodedCommand, and everything it is told - where the wav goes, the
+# voice, the words - comes on stdin as one line of ASCII JSON, read as
+# DATA (ConvertFrom-Json): no value is ever pasted into the code. The wav
+# itself lands in a folder only this user can open (Speaker._folder).
+_TTS_PS = r"""$ErrorActionPreference = 'Stop'
+$job = [Console]::In.ReadToEnd() | ConvertFrom-Json
+$out = [string]$job.out
+$voice = [string]$job.voice
+$text = [string]$job.text
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $null = [Windows.Media.SpeechSynthesis.SpeechSynthesizer, Windows.Media.SpeechSynthesis, ContentType = WindowsRuntime]
 
@@ -1195,7 +1215,6 @@ if (-not $synth.Voice -or $synth.Voice.DisplayName -notlike "*$voice*") {
     }
 }
 
-$text = [IO.File]::ReadAllText($textfile)
 $stream = AwaitOp ($synth.SynthesizeTextToStreamAsync($text)) ([Windows.Media.SpeechSynthesis.SpeechSynthesisStream])
 $reader = [Windows.Storage.Streams.DataReader]::new($stream.GetInputStreamAt(0))
 AwaitOp ($reader.LoadAsync([UInt32]$stream.Size)) ([UInt32]) | Out-Null
@@ -1227,10 +1246,11 @@ class Speaker:
 
     Synthesis is a PowerShell subprocess (WinRT SpeechSynthesizer — the
     legacy System.Speech API cannot SEE the he-IL OneCore voices, measured
-    before this comment existed) writing a WAV next to its UTF-8 text
-    sibling in a private temp dir; playback is stdlib winsound SYNCHRONOUS
-    on a worker thread, so the window never freezes mid-sentence and the
-    temp files are deleted the moment playback returns. Every subprocess
+    before this comment existed), its code as -EncodedCommand and its words
+    on stdin (no file of it anywhere, _TTS_PS), writing a WAV into a folder
+    only this user can open; playback is stdlib winsound on a worker
+    thread, so the window never freezes mid-sentence and the wav is
+    deleted the moment playback returns. Every subprocess
     gets CREATE_NO_WINDOW — this repo froze a dashboard once for want of
     it. The one thing on_done callbacks must NEVER do is touch Tk: they
     run on the TTS thread here, so callers route UI updates through their
@@ -1240,8 +1260,6 @@ class Speaker:
     CREATE_NO_WINDOW = 0x08000000
 
     def __init__(self, voice: str = "Microsoft Asaf"):
-        import pathlib
-
         self._voice = voice
         self._lock = threading.Lock()
         self._playing = threading.Event()
@@ -1255,22 +1273,55 @@ class Speaker:
         # until it had finished talking.
         self._cancel = threading.Event()
         self._proc = None
-        self._dir = tempfile.mkdtemp(prefix="vqa-tts-")
-        self._script = pathlib.Path(self._dir) / "speak.ps1"
+        # Made on the first answer spoken, not here: most cards never
+        # speak, and a card that does not leaves no folder behind.
+        self._dir: str | None = None
         self._seq = 0
 
-    @staticmethod
-    def _powershell_args(script: str, wav_path: str, text_path: str,
-                         voice: str) -> list[str]:
-        """The command line, exposed for tests (no console flashes in it)."""
-        return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
-                "-File", script, "-out", wav_path, "-voice", voice,
-                "-textfile", text_path]
+    #: The folder's name in the temp folder (notify_watch.private_folder
+    #: adds the pid and a random part).
+    FOLDER = "deskit-voice-"
 
-    def _ensure_script(self) -> str:
-        if not self._script.exists():
-            self._script.write_text(_TTS_PS, "utf-8")
-        return str(self._script)
+    @staticmethod
+    def _powershell_args() -> list[str]:
+        """The command line, exposed for tests: Windows PowerShell by its
+        full path, the script as -EncodedCommand (UTF-16LE base64, what
+        powershell.exe takes) — no file, no -ExecutionPolicy to bypass,
+        and not one word of the answer, the voice or a path in it."""
+        import base64
+
+        import paths
+
+        encoded = base64.b64encode(_TTS_PS.encode("utf-16-le")).decode("ascii")
+        return [paths.powershell(), "-NoProfile", "-NonInteractive",
+                "-EncodedCommand", encoded]
+
+    @staticmethod
+    def _job(wav_path: str, text: str, voice: str) -> bytes:
+        """What the script reads on stdin: one line of JSON, ASCII only
+        (every Hebrew letter a \\u escape), so the console's code page
+        cannot touch a word of it."""
+        import json
+
+        return (json.dumps({"out": wav_path, "voice": voice, "text": text},
+                           ensure_ascii=True) + "\n").encode("ascii")
+
+    def _folder(self) -> str | None:
+        """The folder the wavs land in: made once, owner-only (a protected
+        DACL: this user, SYSTEM, the administrators — never the temp
+        folder's inherited one), or None when Windows would not make one,
+        and then nothing is spoken rather than spoken from a folder others
+        can write."""
+        if self._dir is None:
+            import notify_watch
+
+            folder = notify_watch.private_folder(prefix=self.FOLDER)
+            if folder is None:
+                log.info("could not make a private folder for the voice — "
+                         "the answer is not spoken")
+                return None
+            self._dir = str(folder)
+        return self._dir
 
     @property
     def playing(self) -> bool:
@@ -1289,28 +1340,26 @@ class Speaker:
 
         def run() -> None:
             self._playing.set()
-            wav = txt = None
+            wav = None
             try:
                 with self._lock:
+                    folder = self._folder()
+                    if folder is None:
+                        return
                     self._seq += 1
-                    seq = self._seq
-                    wav = f"{self._dir}\\a{seq}.wav"
-                    txt = f"{self._dir}\\a{seq}.txt"
-                # UTF-8 WITHOUT BOM: ReadAllText assumes utf-8 for BOM-less
-                # files, and a BOM would be spoken as a leading hiccup.
-                with open(txt, "w", encoding="utf-8", newline="") as fh:
-                    fh.write(text)
-                args = self._powershell_args(self._ensure_script(), wav,
-                                             txt, self._voice)
+                    wav = f"{folder}\\a{self._seq}.wav"
                 # Popen, not run: a handle is the only thing that can be
                 # killed, and synthesis is most of the wait.
                 proc = subprocess.Popen(
-                    args, creationflags=self.CREATE_NO_WINDOW)
+                    self._powershell_args(), stdin=subprocess.PIPE,
+                    creationflags=self.CREATE_NO_WINDOW)
                 self._proc = proc
                 try:
-                    proc.wait(timeout=60)
+                    proc.communicate(self._job(wav, text, self._voice),
+                                     timeout=60)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+                    proc.communicate()
                 finally:
                     self._proc = None
                 if self._cancel.is_set():
@@ -1344,13 +1393,12 @@ class Speaker:
             except Exception as e:
                 log.info("could not speak the answer (%s)", e)
             finally:
-                for path in (wav, txt):
-                    if path:
-                        try:
-                            import os
-                            os.unlink(path)
-                        except OSError:
-                            pass
+                if wav:
+                    try:
+                        import os
+                        os.unlink(wav)
+                    except OSError:
+                        pass
                 self._playing.clear()
                 if on_done is not None:
                     try:
@@ -1387,7 +1435,8 @@ class Speaker:
 
     def shutdown(self) -> None:
         self.stop()
-        shutil.rmtree(self._dir, ignore_errors=True)
+        if self._dir is not None:
+            shutil.rmtree(self._dir, ignore_errors=True)
 
 
 # -------------------------------------------------------------- rendering
@@ -4272,7 +4321,60 @@ class Controller:
         self._cancel.clear()
         threading.Thread(target=self._flow, daemon=True,
                          name="visual-qa").start()
+        # the config is read on that thread, not here: this may be the
+        # keyboard hook's
+        threading.Thread(target=self.warm_for_question, daemon=True,
+                         name="visual-qa-warm").start()
         return True
+
+    def warm_for_question(self) -> None:
+        """A question is coming: load the local vision model NOW, beside
+        the drag and the spoken question (`[visual_qa] warm_on_press`).
+
+        The start-up warm-up is skipped on a full machine and Ollama lets
+        a model go after five minutes anyway, so the first question of a
+        sitting paid the whole load: 26.5, 27.7 and 26.8 s for 3 of 3
+        (transcripts.log, reports\\2026-11-09\\screen-tools.md 1) against
+        3.9 s warm. Asked at the key press, the load runs while the
+        rectangle is drawn and the question said. Only when this PC's
+        Ollama is FIRST in the chain — never a cloud backend, and never
+        a load the question would not use — and under the start-up
+        warm-up's own rules: its `warmup` switch, its room in memory
+        (WARM_NEEDS_MB), and never while room.py holds Ollama for a game.
+        Never raises."""
+        try:
+            cfg = self._cfg_of()
+            vq = getattr(cfg, "visual_qa", None)
+            # the start-up warm-up's switch is this one's too: `warmup =
+            # false` means no implicit load of the vision model at all
+            if not (getattr(vq, "warm_on_press", False)
+                    and getattr(vq, "warmup", True)):
+                return
+            ranked = Chain(cfg)._builders()
+            if not ranked or ranked[0][0] != "ollama":
+                return
+            vision = ranked[0][1]()
+            why = net.held(getattr(vision, "_url", ""))
+            if why:
+                # room.py has the card for a game: the question itself
+                # will meet the same refusal and fall to the next backend
+                log.info("vision warm at the key press skipped — Ollama "
+                         "is held (%s)", why)
+                return
+            # THE START-UP WARM-UP'S GUARD, the same numbers: a warm
+            # gemma3:12b is ~12 GB of commit, and a press followed by Esc
+            # must not page a machine that has no room for it.
+            import hardware as hardware_mod
+            ram, commit = hardware_mod.free_mb()
+            if ram < WARM_NEEDS_MB or commit < 2 * WARM_NEEDS_MB:
+                log.info("vision warm at the key press skipped — %d MB of "
+                         "memory free, %d MB of commit", ram, commit)
+                return
+            seconds = vision.warm()
+            log.info("vision warmed at the key press in %.1fs", seconds)
+        except Exception as e:                   # noqa: BLE001
+            log.info("vision warm at the key press skipped (%s)",
+                     type(e).__name__)
 
     def _grab_selection(self):
         """Freeze the screen, let the user draw on it, hand back the crop.

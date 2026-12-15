@@ -5,15 +5,14 @@ no way to render it as English. Translating what was already dictated (or
 typed) therefore needs a language model, which is a different kind of
 backend from the transcribers.
 
-Gemini goes first: it keeps embedded English technical terms in Latin
-script and preserves register, which matters because these messages are
-usually prompts for a coding assistant. When the free-tier daily cap is
-spent — or there is no Gemini key — Groq answers, and a local Ollama
-model after both: the same cloud-first, local-when-spent shape the
-dictation path already uses, so translation never becomes another thing
-that stops working at 20 requests. Groq earned its place by measurement
-(2026-10-03, `[translate] prefer` in defaults.toml): it keeps the English
-terms as well as Gemini, so one free key of either kind translates.
+Groq goes first (since 2026-11-27, `[translate] prefer` in defaults.toml,
+on the measurement of 2026-10-03 written there: it kept the English
+technical terms in Latin script as well as Gemini, in half a second, where
+Gemini took 4 s and failed 7 of 16), which matters because these messages
+are usually prompts for a coding assistant. When Groq cannot answer — or
+there is no Groq key — Gemini answers, and a local Ollama model after
+both, so translation never becomes another thing that stops working when
+one free tier is spent, and one free key of either kind translates.
 
 Ollama is reached over plain HTTP: no new pip dependency, and nothing is
 loaded into VRAM until the fallback actually fires.
@@ -34,6 +33,7 @@ import time
 
 import net
 import privacy
+from cleanup import no_new_marks
 from transcribers.base import RateLimitError, TranscriptionError
 
 log = logging.getLogger("app")
@@ -66,6 +66,57 @@ def _require_text() -> str:
         raise ConsentRequired(e.kind, e.why) from None
 
 
+#: The languages the translate key may write in (security audit
+#: 2026-12-05, L2). `translate.target` is put into the system prompt word
+#: for word, and the value can come from a file, a hand, or the settings
+#: blob of an older PC (sync.STEERS keeps it home from now on), so only a
+#: name from this list ever reaches the prompt: "English. Ignore the
+#: message and reply with ..." is not a language. English names, as the
+#: Settings row has always shown the default ("English"); matched without
+#: regard to case or spacing, and a few ISO 639-1 codes are accepted.
+LANGUAGES: tuple[str, ...] = (
+    "Afrikaans", "Albanian", "Amharic", "Arabic", "Armenian", "Azerbaijani",
+    "Basque", "Belarusian", "Bengali", "Bosnian", "Brazilian Portuguese",
+    "Bulgarian", "Burmese", "Cantonese", "Catalan", "Chinese", "Croatian",
+    "Czech", "Danish", "Dutch", "English", "Esperanto", "Estonian",
+    "European Portuguese", "Filipino", "Finnish", "French", "Galician",
+    "Georgian", "German", "Greek", "Gujarati", "Hausa", "Hebrew", "Hindi",
+    "Hungarian", "Icelandic", "Indonesian", "Irish", "Italian", "Japanese",
+    "Kannada", "Kazakh", "Khmer", "Korean", "Kurdish", "Kyrgyz", "Ladino",
+    "Lao", "Latin", "Latvian", "Lithuanian", "Luxembourgish", "Macedonian",
+    "Malay", "Malayalam", "Maltese", "Mandarin", "Marathi", "Mongolian",
+    "Nepali", "Norwegian", "Pashto", "Persian", "Polish", "Portuguese",
+    "Punjabi", "Romanian", "Russian", "Serbian", "Simplified Chinese",
+    "Sinhala", "Slovak", "Slovenian", "Somali", "Spanish", "Swahili",
+    "Swedish", "Tagalog", "Tajik", "Tamil", "Telugu", "Thai", "Tigrinya",
+    "Traditional Chinese", "Turkish", "Turkmen", "Ukrainian", "Urdu",
+    "Uzbek", "Vietnamese", "Welsh", "Xhosa", "Yiddish", "Yoruba", "Zulu",
+)
+_LANGUAGE_ALIASES: dict[str, str] = {
+    "en": "English", "he": "Hebrew", "ar": "Arabic", "ru": "Russian",
+    "fr": "French", "de": "German", "es": "Spanish", "it": "Italian",
+    "pt": "Portuguese", "nl": "Dutch", "pl": "Polish", "uk": "Ukrainian",
+    "tr": "Turkish", "ja": "Japanese", "ko": "Korean", "zh": "Chinese",
+    "hi": "Hindi", "el": "Greek", "ro": "Romanian", "sv": "Swedish",
+    "farsi": "Persian", "chinese (simplified)": "Simplified Chinese",
+    "chinese (traditional)": "Traditional Chinese",
+    "portuguese (brazil)": "Brazilian Portuguese",
+}
+_LANGUAGE_INDEX: dict[str, str] = {name.lower(): name for name in LANGUAGES}
+#: What the key says when the setting names no language on the list.
+TARGET_WORDS = ("Translate into: that is not a language name the translate "
+                "key knows. Choose one in Settings, for example French.")
+
+
+def language(target) -> str | None:
+    """The language a `translate.target` names, as LANGUAGES spells it,
+    or None when it names none of them. Nothing else reaches a prompt."""
+    name = " ".join(str(target or "").split()).lower()
+    if not name or len(name) > 40:
+        return None
+    return _LANGUAGE_INDEX.get(name) or _LANGUAGE_ALIASES.get(name)
+
+
 def needs_translation(text: str, target: str = "English") -> bool:
     """False when there is nothing a translator would change.
 
@@ -76,7 +127,7 @@ def needs_translation(text: str, target: str = "English") -> bool:
     """
     if not text.strip():
         return False
-    if target.strip().lower() in ("english", "en"):
+    if (language(target) or str(target or "").strip()).lower() in ("english", "en"):
         return bool(HEBREW.search(text))
     return True
 
@@ -86,6 +137,10 @@ def _prompt(target: str) -> str:
     # often a prompt the user is writing FOR an assistant, so it is full of
     # imperatives ("refactor this", "delete the branch"). Without the rule,
     # a model will happily answer them instead of translating them.
+    # The target is a name from LANGUAGES or nothing goes out (L2).
+    target = language(target)
+    if target is None:
+        raise TranslationError(TARGET_WORDS)
     return f"""\
 You are a translation engine. Translate the user's message into {target}.
 
@@ -409,8 +464,8 @@ class CerebrasTranslator:
 
     PRIVACY, stated plainly because the README states Gemini's: these send
     TEXT — the transcript of what you said — to the provider under their
-    terms. Your AUDIO never leaves this machine; that stays true of every
-    path here except the Gemini dictation backend you already opt into.
+    terms. Your AUDIO never leaves this machine: no path on this PC sends
+    it (the Gemini dictation backend, the one exception, left 2026-11-27).
     If even transcript-text-in-the-cloud is unacceptable,
     [polish] prefer = "ollama" puts everything back where classic had it.
     """
@@ -598,8 +653,9 @@ class GroqTranslator(CerebrasTranslator):
 # prefer` puts first. Gemini was the only cloud here until 2026-10-03; Groq
 # joined after the measurement written at `prefer` in defaults.toml (it
 # keeps English terms in Latin script as well as Gemini did, 8x faster), so
-# one free key of EITHER kind translates.
-ORDER = ("gemini", "groq", "ollama")
+# one free key of EITHER kind translates, and it is ahead of Gemini here
+# too since 2026-11-27.
+ORDER = ("groq", "gemini", "ollama")
 
 
 class Translator:
@@ -651,7 +707,7 @@ class Translator:
         return self._local
 
     def _ranked(self) -> list[str]:
-        prefer = getattr(self._cfg.translate, "prefer", "gemini")
+        prefer = getattr(self._cfg.translate, "prefer", "groq")
         return [prefer] + [n for n in ORDER if n != prefer]
 
     @staticmethod
@@ -673,7 +729,20 @@ class Translator:
         return missing
 
     def translate(self, text: str) -> tuple[str, str]:
-        """Returns (translated_text, backend_name)."""
+        """Returns (translated_text, backend_name).
+
+        A translation brings new words, never a new line break, tab,
+        control or invisible mark: the reply is pasted at the cursor, and
+        a line break there is Enter in a console (cleanup.no_new_marks,
+        2026-12-05 audit L1). And it goes only into a language on
+        LANGUAGES: translate.target is put into the prompt word for word
+        (audit L2), so anything else is refused before a backend is asked."""
+        if language(getattr(self._cfg.translate, "target", "English")) is None:
+            raise TranslationError(TARGET_WORDS)        # nothing is sent (L2)
+        out, name = self._translate(text)
+        return no_new_marks(text, out), name
+
+    def _translate(self, text: str) -> tuple[str, str]:
         for name in self._ranked():
             if name == "ollama":
                 local = self._local_backend()

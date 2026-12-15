@@ -90,9 +90,12 @@ DERIVED: dict[str, dict[str, object]] = {
         # Never the shipped model at the real length — untrained, it
         # loses words (night10: +23-37% words wrong). PROCESSOR_ONLY.
         "local.model": CPU_MODEL, "local.real_length": "cpu",
-        # the repair pass off (config refuses max_wait_s = 0 and an empty
-        # model name; "never" is its own switch), the small models named
-        # for the day Ollama turns up
+        # the repair pass off: "never" is the shipped default too since
+        # 2026-12-06 (1.0.12), so this line equals it now and changes
+        # nothing; it stays so the cpu tier does not depend on the
+        # default (config refuses max_wait_s = 0 and an empty model name;
+        # "never" is its own switch). The small models are named for the
+        # day Ollama turns up and the person picks "known" or "always"
         "polish.when": "never", "polish.ollama_model": "gemma3:4b",
         "lookup.model": "gemma3:4b", "visual_qa.ollama_model": "gemma3:4b",
         "visual_qa.ollama_timeout_s": 60, "translate.ollama_model": "llama3.2:3b",
@@ -126,7 +129,7 @@ def nvidia_smi(timeout: float = 5.0) -> tuple[int, str] | None:
     """(vram_mb, driver) of the first NVIDIA card, or None without one."""
     try:
         done = subprocess.run(
-            ["nvidia-smi", "--query-gpu=memory.total,driver_version",
+            [paths.nvidia_smi(), "--query-gpu=memory.total,driver_version",
              "--format=csv,noheader,nounits"],
             capture_output=True, timeout=timeout, creationflags=CREATE_NO_WINDOW,
             encoding="utf-8", errors="replace")
@@ -215,7 +218,7 @@ def hebrew_voice(timeout: float = 8.0) -> str:
     """The display name of a he-IL WinRT voice, or ''."""
     try:
         done = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", _VOICES_PS],
+            [paths.powershell(), "-NoProfile", "-NonInteractive", "-Command", _VOICES_PS],
             capture_output=True, timeout=timeout, creationflags=CREATE_NO_WINDOW,
             encoding="utf-8", errors="replace")
         return (done.stdout or "").strip().splitlines()[0].strip() if (done.stdout or "").strip() else ""
