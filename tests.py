@@ -46028,6 +46028,62 @@ def test_a_pc_without_a_card_downloads_the_processors_model():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_an_older_copy_without_a_card_dictates_while_the_new_model_comes():
+    """The update that brings the processor's model must not take dictation
+    away: a PC without a card that already holds the card's model (every
+    one of them up to 1.0.12) goes on dictating with it, at its own 30 s,
+    while downloads.wanted fetches the new one as a part of its own, and
+    the first start that finds it whole switches. A fresh PC has nothing to
+    go on with and takes the processor's model as its Hebrew part; a card
+    on its way or a model the person named asks for neither."""
+    import downloads
+    import hardware
+    import models
+
+    d, s, t = _layer_files()
+    default = config_mod.LocalConfig().model
+    here: set[str] = set()
+    no_card = _facts(cuda_devices=0, vram_mb=0, driver="", driver_ok=False,
+                     gpu_pack="missing", tier="cpu")
+
+    def start(facts=no_card):
+        hardware.apply("cpu", previous="cpu", facts=facts)
+        cfg = config_mod.load_layered(settings=s, state=t)
+        out = downloads.wanted(cfg, facts)
+        return cfg.local, {k: v.repo for k, v in out.items() if k in ("model", "processor")}
+    try:
+        with _patched(paths, "SETTINGS_FILE", s), _patched(paths, "STATE_FILE", t), \
+                _patched(paths, "DEVELOPER", False), _patched(paths, "PORTABLE", False), \
+                _patched(paths, "MODELS_DIR", d / "models"), \
+                _patched(models, "state",
+                         lambda repo, path=None: "ready" if repo in here else "absent"):
+            local, parts = start()                          # a fresh PC
+            assert local.model == hardware.CPU_MODEL and local.real_length == "cpu"
+            assert parts == {"model": hardware.CPU_MODEL}, parts
+            here.add(default)                               # an older copy, updated
+            local, parts = start()
+            assert local.model == default and local.real_length == "off", \
+                "the model on the disk must go on working, and never at the real length"
+            assert local.device == "cpu" and local.compute_type == "int8"
+            assert parts == {"processor": hardware.CPU_MODEL}, parts
+            here.add(hardware.CPU_MODEL)                    # it landed: the next start
+            local, parts = start()
+            assert local.model == hardware.CPU_MODEL and local.real_length == "cpu"
+            assert parts == {}, parts
+            here.discard(hardware.CPU_MODEL)
+            coming = _facts(gpu_pack="missing", tier="cpu")
+            local, parts = start(coming)                    # a card on its way
+            assert local.model == default and parts == {}, parts
+            config_mod.save({"local.model": "someone/their-own-ct2"}, settings=s, state=t)
+            here.add("someone/their-own-ct2")
+            local, parts = start()                          # a model they named
+            assert local.model == "someone/their-own-ct2" and local.real_length == "off"
+            assert parts == {}, parts
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    assert downloads.KINDS.index("processor") == 1 and set(downloads.NAMES) == set(downloads.KINDS)
+
+
 def test_the_models_release_is_never_taken_for_an_app_release():
     """models-1 is a pre-release that is never latest — and a pre-release
     is what the beta update channel looks for, so the channel takes only a
@@ -46040,10 +46096,11 @@ def test_the_models_release_is_never_taken_for_an_app_release():
         {"tag_name": "models-1", "prerelease": True,
          "assets": [{"name": "latest.json", "browser_download_url": "https://github.com/x/latest.json"}]},
         {"tag_name": "v1.2.0-beta.1", "prerelease": True,
-         "assets": [{"name": "latest.json", "browser_download_url": feed}]},
+         "assets": [{"name": "latest.json", "browser_download_url": feed},
+                    {"name": "latest.json.sig", "browser_download_url": feed + ".sig"}]},
     ]
     with _patched(updates, "_get_json", lambda url: releases):
-        assert updates._feed_url("beta") == feed
+        assert updates._feed_url("beta") == (feed, feed + ".sig")
     with _patched(updates, "_get_json", lambda url: releases[:1]):
         assert updates._feed_url("beta") is None
     for name in ("winget.yml", "store.yml"):

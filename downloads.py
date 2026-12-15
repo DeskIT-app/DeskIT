@@ -45,11 +45,12 @@ log = logging.getLogger("app")
 
 #: The order a queue runs in: the model first (the wizard's sentence page
 #: waits for it), the rest after.
-KINDS = ("model", "pack", "detector", "recording")
+KINDS = ("model", "processor", "pack", "detector", "recording")
 
 #: The plain name of each part — the installer's own words (DeskIT.iss,
 #: DlItem_*), for the wizard's strip and the desk's row.
-NAMES = {"model": "Hebrew speech", "pack": "Faster with your NVIDIA card",
+NAMES = {"model": "Hebrew speech", "processor": "Faster without a graphics card",
+         "pack": "Faster with your NVIDIA card",
          "detector": "English detection", "recording": "Screen recording"}
 
 #: Seconds before a stopped run is tried again: the first try, the
@@ -118,6 +119,13 @@ def wanted(cfg, facts: dict | None) -> dict:
         e = models.entry(cfg.local.model)
         if e is not None:
             out["model"] = e
+    if cfg.backend == "local" and "model" not in out and processor_due(facts):
+        # an older copy's PC without a card: it dictates with the model it
+        # has, and the faster one is the next start's (hardware.apply)
+        import hardware
+        e = models.entry(hardware.CPU_MODEL)
+        if e is not None:
+            out["processor"] = e
     if packs.wanted(cfg, facts):
         p = packs.pack("gpu")
         if p is not None:
@@ -139,6 +147,22 @@ def wanted(cfg, facts: dict | None) -> dict:
         if p is not None:
             out["recording"] = p
     return out
+
+
+def processor_due(facts: dict | None) -> bool:
+    """Does this PC still need the processor's model while it dictates
+    with the one it had (hardware.processor_model_coming)?"""
+    import hardware
+    try:
+        import config as config_mod
+        import paths
+        facts = facts or hardware.recorded()
+        chosen = config_mod.read_settings(paths.SETTINGS_FILE)
+        return (hardware.for_the_processor(str(facts.get("tier") or ""), facts, chosen)
+                and hardware.processor_model_coming())
+    except Exception:                                      # noqa: BLE001
+        log.debug("downloads: the processor's model was not asked", exc_info=True)
+        return False
 
 
 def card_tier(facts: dict | None) -> str:

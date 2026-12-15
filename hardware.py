@@ -323,13 +323,40 @@ def card_coming(facts: dict | None) -> bool:
     return offered is not False
 
 
+def processor_model_coming() -> bool:
+    """Does this copy still dictate with the card's model while the
+    processor's is on its way? Every PC without a card that ran DeskIT
+    1.0.12 or older holds the card's model, and naming CPU_MODEL the moment
+    the update starts would leave it with no dictation until 1.6 GB more had
+    landed. So the model that is on the disk keeps working, at its own 30 s,
+    downloads.wanted fetches the other beside it (the "processor" part), and
+    the first start that finds it whole writes the tier's two keys."""
+    if paths.DEVELOPER or paths.PORTABLE:
+        return False
+    try:
+        import models
+        shipped = str(config_mod.defaults_flat().get("local.model") or "")
+        return models.state(CPU_MODEL) != "ready" and models.state(shipped) == "ready"
+    except Exception:                                    # noqa: BLE001
+        return False
+
+
+def for_the_processor(tier: str, facts: dict | None, chosen) -> bool:
+    """Is CPU_MODEL this PC's model: the cpu tier, no card on its way, an
+    installed copy, and no model the person named in settings.toml
+    (`chosen`, its keys)?"""
+    return (tier == "cpu" and not paths.PORTABLE and not card_coming(facts)
+            and "local.model" not in chosen)
+
+
 def apply(tier: str, previous: str | None = None,
           facts: dict | None = None) -> dict[str, object]:
     """The tier's derived defaults into the machine layer (state.json),
     only for keys settings.toml does not set. When the tier changed, every
     derived key of the old tier goes first. The cpu tier's PROCESSOR_ONLY
     keys are taken out instead of written while a card is coming (`facts`,
-    card_coming), on a portable copy, or when settings.toml names a model.
+    card_coming), on a portable copy, when settings.toml names a model, or
+    while an older copy's model still does the work (processor_model_coming).
     The checkout applies nothing. Returns what was written (None = taken
     out)."""
     if paths.DEVELOPER or tier not in DERIVED:
@@ -338,7 +365,8 @@ def apply(tier: str, previous: str | None = None,
     keys = dict(DERIVED[tier])
     # the model and its length go together: a model the person named
     # themselves is not one this tier knows was trained for the length
-    if tier == "cpu" and (paths.PORTABLE or card_coming(facts) or "local.model" in chosen):
+    if tier == "cpu" and (not for_the_processor(tier, facts, chosen)
+                          or processor_model_coming()):
         keys.update({k: None for k in PROCESSOR_ONLY})
     wanted = {k: v for k, v in keys.items() if k not in chosen}
     try:
