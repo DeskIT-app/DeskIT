@@ -634,6 +634,36 @@ def _decoder_tally() -> dict:
 # an empty token counted as evidence, and a real confident 0.10 s word at
 # the head of a run over the quiet (the 10 ms grid let it in; a head said
 # over sound that the decoder is sure of now leaves the run).
+#
+# What the walk back left, 2026-12-18, one paste on the installed 1.0.12: a
+# seven-word closing in the parliament's style after the speech had ended,
+# heard by none of the three witnesses. Its last five words were a squeezed
+# run over the quiet and went; the two before them were pasted. The decoder
+# doubted both (p 0.21 and 0.36), but the aligner gave each real time (0.78
+# and 0.30 s, each after a gap: 0.36 and 0.46 s from the end of the word
+# before it), so no shape took them, and the walk stopped at the first one:
+# "no sound at all" failed on a click (1 and 3 of their 10 ms chunks at or
+# over the bar, 0.0087 at most, in a room at 0.0001).
+# So the walk back has a SECOND WAY to take a doubted word (under LOW_P):
+# the aligner stamped it AFTER A PAUSE (PAUSE_BEFORE_S from the end of the
+# word before it) and there is NO MORE THAN A CLICK of sound under it
+# (CLICK_S in all). The walk still ends at the first word the decoder is
+# sure of, inside the text's own words, with a real word left.
+# Measured 2026-12-19 over every stored decode that has word times and its
+# audio: 104 (the 50 + 50 sidecars of both copies' recent\ and the four
+# cases kept from 12-02/03/07), 46 min, no new decoding. One decode changes,
+# that one (5 words -> 7); no word a witness heard is taken. And every one
+# of the 5,305 words the guard keeps (after a decode's first) as if an
+# invented ending followed it: the second way takes none. Of the 82 under
+# p 0.5, the least sound under one is 0.06 s; of the 11 of them after such
+# a pause, 0.06 to 0.57 s — and 4 of those are over quiet by the median
+# (the aligner stretched them back over the pause), which is why the test
+# counts the sound and does not take the median. 45 real words have 0.03 s
+# of sound or less under their stamps (the aligner misplaced them), 6 of
+# them after a pause: those 6 at p 0.78 or more, so LOW_P is what keeps
+# them. Moving one number at a time, the first real word is taken at 0.06 s
+# of sound, or with LOW_P over 0.78; a gap of 0.1 s takes none. The
+# invented words this rests on are two, from one recording.
 
 #: Seconds after the end of a squeezed run the sound may still be fading
 #: (the first clip: 0.05 s over the bar after the run, then zero).
@@ -656,6 +686,15 @@ CRAMMED_P = 0.6
 #: had 0.02 s. (The re-review's "... זה לא", a real 0.06 s "זה" at p 0.55
 #: before a real "לא", stays.)
 NO_TIME_S = 0.03
+#: The walk back, its second way (2026-12-19): a doubted word the aligner
+#: stamped at least this long after the end of the word before it stands
+#: after a pause. The two invented ones measured 0.36 and 0.46 s; no real
+#: word under LOW_P measured that day had a gap between 0.10 and 0.44.
+PAUSE_BEFORE_S = 0.3
+#: ...and it has no more sound under it than this, in all: a click, not a
+#: syllable. The two invented ones had 0.01 and 0.03 s; no real word under
+#: LOW_P measured that day had less than 0.06 s.
+CLICK_S = 0.03
 
 #: A word the aligner gave less time than this was squeezed. faster-whisper's
 #: word_anomaly_score starts counting under 0.133 s and reaches half a point
@@ -924,7 +963,10 @@ def _walk_back(words, run: int, peaks, bar: float, own=None) -> int:
     word of them. No sound at all, not the median: a real doubted word
     stretched over the pause after it still has its own sound under it
     (measured 2026-12-05: of the real words under p 0.5 over quiet by the
-    median, 27, six had none; S4's ".5" and "1" had 0.0005 at most)."""
+    median, 27, six had none; S4's ".5" and "1" had 0.0005 at most).
+    Or, the second way (2026-12-19): a doubted word stamped after a pause
+    (_after_a_pause) with a click of sound under it at most
+    (_only_a_click). The first word the decoder is sure of ends it."""
     scope = words[len(words) - own:] if own and own < len(words) else words
     while True:
         step = 1
@@ -932,14 +974,45 @@ def _walk_back(words, run: int, peaks, bar: float, own=None) -> int:
             step += 1                    # marks go with the word before them
         if run + step >= len(scope) or not _real_before(scope, run + step):
             return run
-        word = scope[-run - step]
+        at = len(words) - run - step
+        word = words[at]
         try:
-            if float(word[3]) >= LOW_P or not _quiet_under(
-                    peaks, float(word[1]), float(word[2]), bar, whole=True):
+            if float(word[3]) >= LOW_P:
+                return run               # the first word it is sure of
+            begin, stop = float(word[1]), float(word[2])
+            if not _quiet_under(peaks, begin, stop, bar, whole=True) and \
+                    not (_after_a_pause(words, at)
+                         and _only_a_click(peaks, begin, stop, bar)):
                 return run
         except (TypeError, ValueError, IndexError):
             return run
         run += step
+
+
+def _after_a_pause(words, at: int) -> bool:
+    """Whether the aligner stamped words[at] at least PAUSE_BEFORE_S after
+    the end of the word before it (a lone mark and an empty token are not
+    a word). Times are on the 10 ms grid: 4.5 - 4.2 is 0.30."""
+    for before in reversed(words[:at]):
+        if _mark(before) or not str(before[0]).strip():
+            continue
+        return round(float(words[at][1]) - float(before[2]), 2) \
+            >= PAUSE_BEFORE_S
+    return False
+
+
+def _only_a_click(peaks, begin: float, stop: float, bar: float) -> bool:
+    """Whether the sound from `begin` to `stop` is a click at most: no more
+    than CLICK_S of its 10 ms chunks at or over `bar`, wherever they are.
+    False when the span is past the end of the audio."""
+    stop = max(stop, begin + CHUNK_S)
+    first = max(0, int(begin / CHUNK_S + 1e-6))
+    last = min(len(peaks), int(math.ceil(stop / CHUNK_S - 1e-6)))
+    under = peaks[first:last]
+    if not under:
+        return False
+    return sum(1 for peak in under if peak >= bar) \
+        <= int(round(CLICK_S / CHUNK_S))
 
 
 def _real_before(words, run: int) -> bool:

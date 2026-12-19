@@ -985,7 +985,14 @@ exactly what classic did.
   this), or a lone last word of 0.10 s or less under p 0.5, whose sound is
   gone within 0.15 s of its end with at least 0.2 s of quiet after that —
   and walks back over words under p 0.5 with no sound at all under them
-  (S4's "1.5"), never into a rolling tail's lead. Durations
+  (S4's "1.5"), never into a rolling tail's lead. **Since 2026-12-19 the
+  walk also takes a word under p 0.5 the aligner stamped after a pause
+  (0.3 s from the end of the word before it) with a click of sound under
+  it at most (0.03 s in all)**: on 1.0.12 a click under each of two such
+  words ended the walk, and the first two words of a seven-word closing
+  were pasted. Never the median for this: of 11 real doubted words after
+  a pause, 4 were over quiet by the median and none had under 0.06 s of
+  sound (104 stored decodes, 5,305 real words, none taken). Durations
   are on the 10 ms grid (0.10 was squeezed or not by float noise). The
   measurements are in the block above `invented_ending`; replay a case
   with the sidecar's `words` and the wav's `chunk_peaks`, no model needed.
