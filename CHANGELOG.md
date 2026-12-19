@@ -12,6 +12,10 @@ owner speaking ("on my first update", "I asked"), never "the owner" or
 "his" (his word, 2026-09-21, on reading 1.0.2's notes on GitHub).
 `test_the_release_notes_are_english_only` holds both rules.
 
+## 1.0.13
+
+DeskIT leaves out the whole of an ending I never said, not only its last words. After I stopped talking, the speech model once wrote a seven-word closing from a parliament speech. DeskIT took away the last five words and pasted the first two: the model was unsure of both, but a small click in the room sat under each of them, and DeskIT only went back over unsure words with no sound under them at all. Now, once it has found such an ending, it also takes the words before it that the model was unsure of, that come after a pause, and that have no more than a click under them, and it stops at the first word the model is sure of. Words I really say stay: in the 104 recordings I could check, none of my 5,305 words would go, and the only text that changes is that one ending. As before, every word left out is written to the transcripts.log file in DeskIT's data folder.
+
 ## 1.0.12
 
 The state at the top of the desk no longer runs its two words together. While I dictated it said "Locked onon for 50 minutes": the words for how long DeskIT has been on had grown too long for the space beside the state. They are short now, "50 min", "23 hours", "2 days", there is always a gap between the two, and if one ever does not fit it is cut short with "…" instead of touching the state or spilling out of the box.

@@ -4129,6 +4129,100 @@ def test_a_real_word_on_the_end_of_the_sound_stays():
     assert ends(0, 34) == 0 and ends(0, 35) == 1
 
 
+def test_a_doubted_word_after_a_pause_goes_with_the_ending_it_leads():
+    """2026-12-18, the installed 1.0.12: the decoder wrote a seven-word
+    closing after the speech had ended. Its last five words were a
+    squeezed run over the quiet and were dropped; the two before them were
+    pasted. The decoder doubted both (p 0.21, 0.36), but the aligner gave
+    each real time, after a gap (0.36 and 0.46 s), and a click under each
+    (30 and 10 ms at or over the bar) stopped the walk back, which asked
+    for no sound at all. The walk also takes a doubted word stamped after
+    a pause (PAUSE_BEFORE_S) with a click of sound under it at most
+    (CLICK_S), and ends at the first word the decoder is sure of. Measured
+    2026-12-19 over 104 stored decodes: of 5,305 real words, none is
+    doubted, after a pause and over so little sound (the least under a
+    doubted real one was 60 ms). The words and numbers here are made up,
+    in that shape."""
+    from transcribers import local_whisper as lw
+
+    def audio(*spans):
+        out = []
+        for seconds, peak in spans:
+            out += [peak] * int(round(seconds / 0.01))
+        return out
+
+    def room(*clicks):
+        # speech from 1.0 to 3.0 s, then 3 s of a quiet room with clicks
+        # in it: 10 ms chunks at 0.009, three times the bar
+        peaks = audio((1.0, 0.0005), (2.0, 0.05), (3.0, 0.0001))
+        for chunk in clicks:
+            peaks[chunk] = 0.009
+        return peaks
+
+    said = [("אחת", 1.0, 1.6, 0.99), ("שתיים", 1.6, 2.3, 0.98),
+            ("שלוש", 2.3, 3.0, 0.99)]
+    first, second = ("וגם,", 3.36, 4.14, 0.21), ("יופי", 4.6, 4.9, 0.36)
+    squeezed = [("רב", 4.9, 4.9, 0.84), ("לכם,", 4.9, 4.9, 0.49),
+                ("חברי", 4.9, 4.9, 0.74), ("הבית.", 4.9, 4.94, 0.8)]
+    clicks = (384, 385, 396, 465)        # three under the first, one under
+    words = said + [first, second] + squeezed       # the second
+    assert lw.invented_ending(said + squeezed, room()) == 4
+    assert lw.invented_ending(words, room(*clicks)) == 6
+    assert lw.invented_ending(words, room()) == 6, "no sound at all: as before"
+    # without an ending after them the same two words are nothing to take
+    assert lw.invented_ending(said + [first, second], room(*clicks)) == 0
+
+    # the first word the decoder is sure of ends the walk, whatever is
+    # before it
+    sure = ("יופי", 4.6, 4.9, 0.9)
+    assert lw.invented_ending(said + [first, sure] + squeezed,
+                              room(*clicks)) == 4
+    assert lw.invented_ending(said + [("וגם,", 3.36, 4.14, 0.5), second]
+                              + squeezed, room(*clicks)) == 5
+
+    # more than a click under it is a word that was said: a real doubted
+    # word after a pause, stretched back over the pause by the aligner,
+    # has 60 ms of its own sound or more, and is quiet by the median
+    assert lw.CLICK_S == 0.03
+    assert lw.invented_ending(words, room(384, 385, 396, 465, 466, 467)) == 6
+    assert lw.invented_ending(words, room(384, 385, 396,
+                                          465, 466, 467, 468)) == 4
+    spoken = room(384, 385, 396) + []
+    spoken[484:490] = [0.03] * 6
+    assert lw.invented_ending(words, spoken) == 4
+    # ...and so is one the clicks are spread under, here and there
+    assert lw.invented_ending(words, room(384, 385, 396, 401, 465)) == 5
+
+    # not after a pause: the same doubted word with the same click, stamped
+    # from where the word before it ends, stays, and ends the walk
+    assert lw.PAUSE_BEFORE_S == 0.3
+    stretched = ("יופי", 4.14, 4.9, 0.36)
+    assert lw.invented_ending(said + [first, stretched] + squeezed,
+                              room(*clicks)) == 4
+    near = ("יופי", 4.43, 4.9, 0.36)                 # 0.29 s after
+    assert lw.invented_ending(said + [first, near] + squeezed,
+                              room(*clicks)) == 4
+    # 0.30 s is a pause, on the aligner's 10 ms grid: 4.5 - 4.2 is
+    # 0.2999... in floats
+    assert 4.5 - 4.2 < 0.3
+    grid = [("וגם,", 3.36, 4.2, 0.21), ("יופי", 4.5, 4.9, 0.36)]
+    assert lw.invented_ending(said + grid + squeezed, room(*clicks)) == 6
+
+    # a lone mark between them goes with the walk, and is not the word the
+    # pause is measured from
+    marked = said + [("וגם", 3.36, 4.14, 0.21), (",", 4.14, 4.14, 0.3),
+                     second] + squeezed
+    assert lw.invented_ending(marked, room(*clicks)) == 7
+
+    # the walk never takes the last real word: a doubted one after a pause
+    # with nothing sure before it stays, and so does a rolling tail's own
+    # first word (the lead belongs to the window before)
+    assert lw.invented_ending([first, second] + squeezed, room(*clicks)) == 5
+    assert lw.invented_ending(words, room(*clicks), own=7) == 6
+    assert lw.invented_ending(words, room(*clicks), own=6) == 5
+    assert lw.invented_ending(words, room(*clicks), own=5) == 4
+
+
 def test_a_cut_the_whole_text_checks_would_eat_is_not_made():
     """A said "תודה רבה" with one invented word after it must not paste
     NOTHING: without the word, the text is a stock phrase for silence,
