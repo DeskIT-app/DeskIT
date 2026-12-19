@@ -43220,6 +43220,33 @@ def test_certifi_trusts_no_compromised_emsign_root():
         "the bundle lost the root github.com chains to"
 
 
+#: Every advisory OSV held against filelock on 2026-12-19, the 39 against
+#: 3.32.2, is fixed by 4.3.0.
+FILELOCK_FLOOR = (4, 3, 0)
+
+
+def test_filelock_is_past_its_advisories():
+    """The weekly dependency audit went red on 2026-12-07: 27 new
+    advisories against filelock 3.32.2 (CVSS 2.2 to 4.7), beside the 12
+    accepted two days before. All 39 are fixed by 4.3.0. The lock pins a
+    filelock at or above that floor by its two PyPI hashes, so a lock
+    compiled again from an old constraints file cannot bring 3.x back
+    unseen, and the audit's accepted list names no advisory of the
+    version that left. No network."""
+    import tomllib
+
+    lock = (REPO / "requirements.lock").read_text("utf-8")
+    m = re.search(r"^filelock==(\d+)\.(\d+)\.(\d+) \\\n((?:    --hash=sha256:\w+(?: \\)?\n)+)",
+                  lock, re.M)
+    assert m, "filelock is not pinned the lock's way"
+    pinned = tuple(int(g) for g in m.group(1, 2, 3))
+    assert pinned >= FILELOCK_FLOOR, f"filelock {pinned} is under the advisories' fix"
+    assert len(re.findall(r"sha256:[0-9a-f]{64}\b", m.group(4))) == 2, "the wheel's and the sdist's hash"
+    accepted = tomllib.loads((REPO / ".github" / "osv-scanner.toml").read_text("utf-8"))["IgnoredVulns"]
+    stale = [e["id"] for e in accepted if "filelock 3." in e.get("reason", "")]
+    assert not stale, f"accepted for a filelock the lock no longer pins: {stale}"
+
+
 def test_net_refuses_unlisted_host():
     """A request to a host outside ALLOWED_HOSTS raises EgressRefused
     before any socket is opened — the fake transport counts zero

@@ -30,6 +30,18 @@
 # the sdist's from PyPI's JSON API, each checked against the file's own
 # SHA-256. test_certifi_trusts_no_compromised_emsign_root holds the floor.
 #
+# ...and filelock is raised by hand (2026-12-19): the weekly audit went
+# red on 2026-12-07 with 27 new advisories against 3.32.2, beside the 12
+# the 2026-12-05 audit had accepted. All 39 are fixed by 4.3.0, and OSV
+# holds none against any release from there on. Only huggingface-hub
+# asks for it (filelock>=3.10.0, no ceiling, in 1.27.0 and in every
+# release since); 4.x needs Python 3.11, which is what ships. The pin is
+# the last of the 4.3 line, 15 days old that day: bug fixes only on top
+# of the release that fixed them, where 4.4.0 changes what a soft lock
+# does about another holder's marker. Both hashes are the wheel's and
+# the sdist's from PyPI's JSON API, each checked against the file's own
+# SHA-256. test_filelock_is_past_its_advisories holds the floor.
+#
 --find-links packaging/wheels
 
 anyio==4.14.2 \
@@ -220,9 +232,9 @@ faster-whisper==1.2.1 \
     # via
     #   -c constraints.txt
     #   -r requirements.txt
-filelock==3.32.2 \
-    --hash=sha256:87dd94cf281e586d135fa51132b8e3d9a598b316e90377a288663c9321036c82 \
-    --hash=sha256:c33351e1f49cae33414acbc6d56784e6ecee82514ec90795da1161fc4836b5b8
+filelock==4.3.3 \
+    --hash=sha256:91d2427a74e2a5e78a1c94fc348dc8803b5f3f64dc5d6e6bab10bad29278650f \
+    --hash=sha256:a03c1dac54ffe24bd0e8478b37aa19d8f89186a9ccc90e2acac88ad809deb3b3
     # via
     #   -c constraints.txt
     #   huggingface-hub

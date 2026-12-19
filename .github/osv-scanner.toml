@@ -8,69 +8,9 @@
 # package, or writes a new date and a reason). Never add an id here without a
 # reason that says why no attacker reaches it in DeskIT. certifi's
 # PYSEC-2026-4320 / GHSA-6q48-6c7w-9gw2 is deliberately NOT here: it is fixed
-# by bumping certifi, not accepted.
-
-# --- filelock 3.32.2: 12 advisories
-[[IgnoredVulns]]
-id = "GHSA-567q-5qvw-pf92"
-effectiveUntil = 2027-01-15
-reason = "filelock 3.32.2, accepted in the 2026-12-05 security audit (false positive): every advisory needs a second local account with access to the lock directory; filelock runs only inside huggingface_hub, offline, under the per-user data folder (cache/hf). Refresh with the next lock."
-
-[[IgnoredVulns]]
-id = "GHSA-6627-m3xw-93mp"
-effectiveUntil = 2027-01-15
-reason = "filelock 3.32.2, accepted in the 2026-12-05 security audit (false positive): every advisory needs a second local account with access to the lock directory; filelock runs only inside huggingface_hub, offline, under the per-user data folder (cache/hf). Refresh with the next lock."
-
-[[IgnoredVulns]]
-id = "GHSA-69hj-f68j-2879"
-effectiveUntil = 2027-01-15
-reason = "filelock 3.32.2, accepted in the 2026-12-05 security audit (false positive): every advisory needs a second local account with access to the lock directory; filelock runs only inside huggingface_hub, offline, under the per-user data folder (cache/hf). Refresh with the next lock."
-
-[[IgnoredVulns]]
-id = "GHSA-8mx5-7m5m-r77g"
-effectiveUntil = 2027-01-15
-reason = "filelock 3.32.2, accepted in the 2026-12-05 security audit (false positive): every advisory needs a second local account with access to the lock directory; filelock runs only inside huggingface_hub, offline, under the per-user data folder (cache/hf). Refresh with the next lock."
-
-[[IgnoredVulns]]
-id = "GHSA-9c4x-gm8v-wgc4"
-effectiveUntil = 2027-01-15
-reason = "filelock 3.32.2, accepted in the 2026-12-05 security audit (false positive): every advisory needs a second local account with access to the lock directory; filelock runs only inside huggingface_hub, offline, under the per-user data folder (cache/hf). Refresh with the next lock."
-
-[[IgnoredVulns]]
-id = "GHSA-9vhv-jxww-xfm5"
-effectiveUntil = 2027-01-15
-reason = "filelock 3.32.2, accepted in the 2026-12-05 security audit (false positive): every advisory needs a second local account with access to the lock directory; filelock runs only inside huggingface_hub, offline, under the per-user data folder (cache/hf). Refresh with the next lock."
-
-[[IgnoredVulns]]
-id = "GHSA-cwqr-hh33-gh44"
-effectiveUntil = 2027-01-15
-reason = "filelock 3.32.2, accepted in the 2026-12-05 security audit (false positive): every advisory needs a second local account with access to the lock directory; filelock runs only inside huggingface_hub, offline, under the per-user data folder (cache/hf). Refresh with the next lock."
-
-[[IgnoredVulns]]
-id = "GHSA-fq56-3cx3-fjxp"
-effectiveUntil = 2027-01-15
-reason = "filelock 3.32.2, accepted in the 2026-12-05 security audit (false positive): every advisory needs a second local account with access to the lock directory; filelock runs only inside huggingface_hub, offline, under the per-user data folder (cache/hf). Refresh with the next lock."
-
-[[IgnoredVulns]]
-id = "GHSA-j8f7-rjxc-mr56"
-effectiveUntil = 2027-01-15
-reason = "filelock 3.32.2, accepted in the 2026-12-05 security audit (false positive): every advisory needs a second local account with access to the lock directory; filelock runs only inside huggingface_hub, offline, under the per-user data folder (cache/hf). Refresh with the next lock."
-
-[[IgnoredVulns]]
-id = "GHSA-m462-7rxw-wvpg"
-effectiveUntil = 2027-01-15
-reason = "filelock 3.32.2, accepted in the 2026-12-05 security audit (false positive): every advisory needs a second local account with access to the lock directory; filelock runs only inside huggingface_hub, offline, under the per-user data folder (cache/hf). Refresh with the next lock."
-
-[[IgnoredVulns]]
-id = "GHSA-rfpc-qcw5-3pc4"
-effectiveUntil = 2027-01-15
-reason = "filelock 3.32.2, accepted in the 2026-12-05 security audit (false positive): every advisory needs a second local account with access to the lock directory; filelock runs only inside huggingface_hub, offline, under the per-user data folder (cache/hf). Refresh with the next lock."
-
-[[IgnoredVulns]]
-id = "GHSA-v4x8-3wr5-3wq8"
-effectiveUntil = 2027-01-15
-reason = "filelock 3.32.2, accepted in the 2026-12-05 security audit (false positive): every advisory needs a second local account with access to the lock directory; filelock runs only inside huggingface_hub, offline, under the per-user data folder (cache/hf). Refresh with the next lock."
-
+# by bumping certifi, not accepted. filelock's 12 left this file on
+# 2026-12-19: 27 more against 3.32.2 turned the weekly run red two days
+# after they were accepted, and the lock now pins 4.3.3, which has none.
 
 # --- pillow 12.3.0: 62 advisories
 [[IgnoredVulns]]
