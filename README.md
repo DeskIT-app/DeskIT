@@ -67,9 +67,9 @@ Signing in sends your account details; the sync sends your settings. Learned wor
 You need a Google account to sign in: it keeps your learned words and settings in step between your PCs.
 
 Windows 10 (1809+) or 11, 64-bit. The first start is a short wizard, and meanwhile DeskIT
-downloads the Hebrew model by itself, in the background (1.6 GB, once, from Hugging Face; on an
-NVIDIA card its libraries too, from PyPI). An NVIDIA card makes transcription instant; without
-one it works, slower.
+downloads the Hebrew model by itself, in the background (1.6 GB, once, from DeskIT's own release on
+GitHub; on an NVIDIA card its libraries too, from PyPI). An NVIDIA card makes transcription
+instant; without one a short sentence takes a second or two on a recent processor.
 Windows may warn once that the installer is unsigned —
 [why, and what to do](https://deskit-app.github.io/DeskIT/en/01-install); [Code signing policy](CODE_SIGNING_POLICY.md).
 

@@ -2855,8 +2855,9 @@ class App:
         The Hebrew model needs nothing here: the stand-in backend
         (transcribers/missing.py) builds the real one at the next
         dictation. PyAV is live at once (packs.activate, no restart);
-        NVIDIA's libraries and the detector are the next start's — the
-        probe runs again now so that start knows the card's tier."""
+        NVIDIA's libraries, the detector and the processor's model are
+        the next start's — the probe runs again now so that start knows
+        the card's tier."""
         import packs as packs_mod
         if kind == "recording":
             packs_mod.activate("recording")
@@ -2868,6 +2869,8 @@ class App:
             except Exception:                                # noqa: BLE001
                 log.warning("the hardware probe failed after the pack", exc_info=True)
             self._say("faster dictation on the NVIDIA card from the next start")
+        elif kind == "processor":
+            self._say("faster dictation on this computer from the next start")
         elif kind == "model":
             self._say("the Hebrew model is here — the next dictation loads it")
 
